@@ -79,6 +79,17 @@ If the work evolves *after* the project exists — new scope, a materially diffe
 
 This keeps Linear honest as the source of truth instead of letting a milestone quietly drift from git. (`--repush` is only for unchanged-in-shape re-snapshots and never triggers this prompt.)
 
+## Working across machines / teammates
+
+`.linear-project.yaml` is **local to your clone** (gitignored — it holds your team and project ids and is never committed to the shared skill). So a teammate on a fresh clone has no project id cached. To avoid duplicate projects:
+
+- **The skill adopts, it doesn't duplicate.** Before creating, it queries Linear for an existing project for this build (matched by a stable build key embedded in the project Brief, falling back to repo URL, then name). If it finds one, it shows you the project's owner/team and offers to **adopt** it — writing the existing ids into your local config — instead of creating a second project.
+- **Point a fresh clone at an existing project:** just run `/linear-project` from the clone. When the adoption prompt appears, confirm to adopt the existing project (`<your-project-name>`). The skill caches its ids locally and you're synced.
+- **Renames are safe.** Renaming the project in Linear does not defeat adoption — the build key, not the name, is the primary match.
+- **Known residual — simultaneous first runs can race.** Because the check-then-create is not atomic, two teammates running the skill against the same brainstorm *at the same time* before either has created the project can both create one. The skill detects this right after creating (it re-queries and warns), but cannot prevent it. **Recommendation: let one owner create the project first**, then teammates adopt. If a duplicate slips through, archive one project in Linear and point the survivors' configs at the keeper.
+
+(All examples here use placeholders like `<your-project-name>` and `https://github.com/<org>/<repo>` — substitute your own.)
+
 ## Manual / custom projects
 
 For a project too unusual for the standard scaffold, hand-build it in the Linear UI following [`references/native-template.md`](references/native-template.md). It encodes the same six milestones and a parity checklist, and a hand-built project is still compatible with the skill afterward.
