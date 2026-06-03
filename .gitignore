@@ -1,0 +1,4 @@
+# Per-consumer repo state written by the skill — maps a working repo to its
+# Linear project (team/project/milestone/document ids). Never part of the
+# distributable skill; each repo generates its own.
+.linear-project.yaml
