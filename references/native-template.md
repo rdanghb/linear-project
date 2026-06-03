@@ -21,8 +21,12 @@ The `/linear-project` skill is the standard, automated path. Use this manual pro
    4. AI Review — include the two capture slots (Claude review, Codex review) in the description.
    5. Human Review
    6. CE
-4. **Push artifacts as Documents** (optional, manual): for Brainstorm and Plan, create a project Document titled `{Stage} — {Project Name}`, paste the markdown, and add a synopsis + Document link to the matching milestone description.
-5. **Hand it back to the skill (optional):** a hand-created project is compatible with `/linear-project`. On the next run, the skill's reconciliation step adopts the existing `{Stage} —` Documents into `.linear-project.yaml` by title-prefix (the config-less fallback match), so the automated push/status path works afterward.
+4. **Push artifacts as Documents** (optional, manual): for Brainstorm and Plan, create **two** project Documents per stage —
+   - the **full markdown** titled `{Stage} (full) — {Project Name}` (paste the raw artifact markdown), and
+   - a **plain-language summary** titled `{Stage} — {Project Name}` (a non-technical "what we did and why" recap that ends with a link to the full Document).
+
+   Add a synopsis + a link to the **summary** Document to the matching milestone description (the summary links onward to the full Document).
+5. **Hand it back to the skill (optional):** a hand-created project is compatible with `/linear-project`. On the next run, the skill's reconciliation step adopts the existing Documents into `.linear-project.yaml` by title-prefix (the config-less fallback match): `{Stage} (full) —` → `documents.<stage>.id`, `{Stage} —` → `summary_id`. Keep the two title prefixes distinct (`(full)` only on the full Document) so adoption maps each to the right slot.
 
 ## Parity checklist
 
@@ -35,4 +39,5 @@ Confirm the hand-built project matches the canonical spine:
 - [ ] AI Review shows two distinct slots: **Claude review** and **Codex review**.
 - [ ] CE is framed as ongoing/never-closed, not a build milestone.
 - [ ] Project Brief contains the git repo as a markdown link.
+- [ ] Each pushed stage has two Documents: a plain-language summary (`{Stage} —`) and the full markdown (`{Stage} (full) —`), with the milestone synopsis linking to the summary.
 - [ ] Any extra milestone is appended *after* CE (post-hoc), never inserted into the six-milestone spine.

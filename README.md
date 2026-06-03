@@ -55,12 +55,16 @@ The Linear project mirrors the six Compound Engineering stages, in order. Each s
 
 | Stage | CE step | When you invoke `/linear-project` | "Done" means |
 |-------|---------|-----------------------------------|---------------|
-| **Brainstorm** | `/ce-brainstorm` | After the brainstorm — run `/linear-project` to create the project + push the brainstorm. | Brainstorm markdown is a Document in the milestone. |
-| **Plan** | `/ce-plan` | After planning — run `/linear-project` (or `--push-plan`) to push the plan. | Plan markdown is a Document in the milestone. |
+| **Brainstorm** | `/ce-brainstorm` | After the brainstorm — run `/linear-project` to create the project + push the brainstorm. | A plain-language summary Document (primary) plus the full brainstorm markdown Document are in the milestone. |
+| **Plan** | `/ce-plan` | After planning — run `/linear-project` (or `--push-plan`) to push the plan. | A plain-language summary Document (primary) plus the full plan markdown Document are in the milestone. |
 | **Work** | `/ce-work` | — (set the % in Linear yourself) | Owner-set completeness hits 100%; repo linked. |
 | **AI Review** | `/ce-code-review` + Codex | — (capture both reviews in the milestone) | Both the Claude slot and Codex slot are filled. |
 | **Human Review** | stakeholders | — (record signoff in Linear) | A stakeholder records UAT acceptance. |
 | **CE** | `/ce-compound` | — (links accrue over time) | Never closed — fed post-launch and per bug. |
+
+### Two Documents per stage — summary + full
+
+Each artifact-bearing stage (Brainstorm, Plan) pushes **two Linear Documents**: a **plain-language summary** as the primary, reader-facing artifact, plus the **full markdown** it links to for technical depth. The milestone synopsis points at the summary. This keeps Linear legible to teammates and stakeholders who don't live in the terminal (the skill's adoption goal) without losing the full detail. The summary is generated from the full artifact and **regenerated whenever the full Document changes**, so it never drifts.
 
 ### When to invoke the skill
 

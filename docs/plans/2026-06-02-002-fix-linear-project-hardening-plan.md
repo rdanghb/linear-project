@@ -11,7 +11,7 @@ review: AI Review (Claude) 2026-06-02, run 20260602-223941-d4af93b0
 
 ## Summary
 
-Close the idempotency, partial-failure-recovery, and config↔Linear-drift gaps in the `/linear-project` skill surfaced by the 2026-06-02 AI Review (0 P0, 7 P1, 12 P2). The skill's happy path is sound; this pass makes it safe under repetition, interruption, and multi-person use. The unifying fix is a single named **reconcile discipline** — *read current Linear state → reconcile against cached config → only then write* — applied consistently across the create, scaffold, push, and status paths, plus a config schema that can represent recovery and v2 states. No product behavior changes: the six-milestone CE spine, the brainstorm→project mapping, and "Linear is source of truth" all stay exactly as designed. Zero Atlas coupling is preserved.
+Close the idempotency, partial-failure-recovery, and config↔Linear-drift gaps in the `/linear-project` skill surfaced by the 2026-06-02 AI Review (0 P0, 7 P1, 12 P2). The skill's happy path is sound; this pass makes it safe under repetition, interruption, and multi-person use. The unifying fix is a single named **reconcile discipline** — *read current Linear state → reconcile against cached config → only then write* — applied consistently across the create, scaffold, push, and status paths, plus a config schema that can represent recovery and v2 states. The six-milestone CE spine, the brainstorm→project mapping, and "Linear is source of truth" all stay exactly as designed. One owner-requested addition folds in here (R15/U9): each artifact-bearing stage now pushes **two Linear Documents** — a plain-language summary (primary, for legibility) plus the full markdown it links to — keeping Linear readable to non-terminal stakeholders without losing technical depth. Zero Atlas coupling is preserved.
 
 This is a documentation/prompt-spec skill, so "implementation" means editing `SKILL.md` and its companion docs, and "tests" are concrete validation scenarios traced against the revised prose (and `--dry-run` transcripts) — there is no automated test harness for a skill's instructions.
 
@@ -27,7 +27,7 @@ Because RevOps is adopting this skill team-wide, the multi-person and re-run fai
 
 ## Scope Boundaries
 
-**In scope:** the seven P1 findings and the cheap P2 findings from the review, all resolved by editing `SKILL.md`, `references/milestones.md`, `references/native-template.md`, and `README.md`.
+**In scope:** the seven P1 findings and the cheap P2 findings from the review, plus the owner-requested two-document push (R15/U9), all resolved by editing `SKILL.md`, `references/milestones.md`, `references/native-template.md`, and `README.md`.
 
 **Out of scope (true non-goals):**
 - Any Atlas coupling — the skill stays standalone (no `.atlas-config.yaml`, no vault paths). Hard constraint.
@@ -58,6 +58,7 @@ Traceability to review findings (P1-#N / P2 themes). All reference `skills/linea
 - **R12 (P2).** `--repush` on a never-pushed stage refuses with a hint; the `[stage]` arg is validated against `{brainstorm, plan}`.
 - **R13 (P2).** `--dry-run` write-suppression is enforced at every `save_*` / config-write call site, not just the summary formatter.
 - **R14 (P2, advisories).** Linear is treated as a one-directional delivery target (its lifecycle state is never re-read as authoritative input); create sets title+description only; MCP content uses real newlines, not literal `\n`.
+- **R15 (owner request, post-review).** Each artifact-bearing stage pushes **two Linear Documents**: a plain-language **summary** (primary, reader-facing) and the **full markdown** it links to. The milestone synopsis points at the summary. The summary is generated from the full artifact and regenerated whenever the full Document changes, so it never drifts. Schema is additive and backward-compatible.
 
 ---
 
@@ -91,6 +92,8 @@ Traceability to review findings (P1-#N / P2 themes). All reference `skills/linea
 
 6. **`--status` is strictly read-only (R3).** It performs the live read and reports divergence ("Plan: cached as pushed but MISSING in Linear — run /linear-project to heal") but never writes or recreates. Healing happens only on a mutating run.
 
+7. **Two Documents per stage — summary (primary) + full (R15).** Linear is the source of truth for *legibility* to non-terminal teammates and stakeholders — the adoption goal. A wall of technical markdown pasted into a Linear Document does not serve that audience. So each push writes a plain-language **summary** Document as the primary, reader-facing artifact plus the **full markdown** Document it links to for depth; the milestone synopsis points at the summary. Schema is additive: `documents.<stage>.id` keeps meaning "the full Document" (backward-compatible with v1.0/v1.1), and new `summary_id` / `summary_pushed_at` fields track the summary. The `content_hash` stays on the **full** Document (source of truth); the summary has no independent hash and is **regenerated from the full artifact every time the full Document is (re-)pushed**, so it cannot drift. The two fallback title prefixes are disjoint by construction — `{Stage} —` resolves the summary, `{Stage} (full) —` the full Document — so config-less adoption maps each to the correct slot.
+
 ---
 
 ## Implementation Units
@@ -104,6 +107,7 @@ U1  Reconcile discipline + config schema v1.1   (foundational)
  └─ U6  Change-detection trigger + v2 schema use (P2 #7, #8)
 U7  Single-source done-signal text              (P1-#7, independent)
 U8  P2 spec-polish bundle                        (P2 + advisories, mostly independent)
+U9  Two-document push (summary + full)           (R15, depends on U2/U6)
 ```
 
 ### U1. Reconcile discipline + config schema v1.1
@@ -313,6 +317,37 @@ U8  P2 spec-polish bundle                        (P2 + advisories, mostly indepe
 
 **Verification:** Each P2 item is reflected in the relevant section; `--dry-run` no-write is enforced per call site; retry policy is bounded.
 
+### U9. Two-document push (summary + full)
+
+**Goal:** Each artifact-bearing stage pushes a plain-language summary Document (primary) plus the full markdown Document it links to, idempotently, with the milestone synopsis pointing at the summary.
+
+**Requirements:** R15.
+
+**Dependencies:** U2 (the idempotent push guard the summary path reuses), U6 (the `content_hash` change-detection that governs summary regeneration). The schema fields extend U1's `documents.<stage>` block.
+
+**Files:**
+- Modify `skills/linear-project/SKILL.md` (Config schema; Step 5 push engine; `--repush`, `--status`, divergence reconciliation; the "Why two Documents" principle; frontmatter + intro description).
+- Modify `skills/linear-project/references/native-template.md` (manual two-Document procedure + parity item).
+- Modify `skills/linear-project/README.md` ("Done means" wording + a "Two Documents per stage" subsection).
+
+**Approach:**
+- Schema: add `summary_id` / `summary_pushed_at` to each `documents.<stage>` entry, additive and null-defaulted (`documents.<stage>.id` keeps meaning the full Document — backward-compatible with v1.0/v1.1). Add a "Why two Documents per stage" paragraph stating `content_hash` lives on the full Document and the summary is regenerated whenever the full changes.
+- Step 5: push the **full** Document first (title `{Stage} (full) — {Project Name}`) via the U2 guard against `documents.<stage>.id`; then **generate a plain-language summary** from the full artifact, end it with a link to the full Document, and push it (title `{Stage} — {Project Name}`) via the same guard against `summary_id`. Point the milestone synopsis at the summary. Both pushes obey the read-back rule (U4).
+- Fallback matching: two disjoint title prefixes — `{Stage} (full) —` → `id`, `{Stage} —` → `summary_id`. State that `{Stage} (full) —` does not start with `{Stage} —`, so summary prefix-match is unambiguous.
+- `--repush` and divergence reconciliation: re-push/recreate **both** Documents; the summary is regenerated from the (updated) full artifact, never independently hashed. `--status` checks both and flags a stage missing either as divergent.
+
+**Patterns to follow:** the U2 idempotent push guard (reuse its shape for both the full and summary pushes); the U4 read-back rule; the existing milestone-synopsis update in Step 5.
+
+**Test scenarios (validation traces):**
+- First push of Plan → two Documents created (`Plan (full) — …` and `Plan — …`); summary links to full; milestone synopsis links to the summary; config records both `id` and `summary_id`.
+- Re-run push with both ids cached and resolving → both update by id, nothing duplicated.
+- Plan edited in git, then `--repush plan` → full updates + `content_hash` re-recorded; summary regenerated from the new full and updated by `summary_id`.
+- Summary Document deleted in the UI, full intact → `--status` flags "summary MISSING"; a mutating run regenerates the summary and re-caches `summary_id`, leaving the full untouched.
+- Native-template project with `Plan (full) —` and `Plan —` Documents but empty config → adoption maps each to the right slot by prefix (no duplication, no cross-assignment).
+- v1 config with no `summary_id` (pre-R15) → reads as valid; next push back-fills the summary.
+
+**Verification:** Step 5 pushes two Documents per stage with disjoint title prefixes; the milestone synopsis links to the summary; `summary_id`/`summary_pushed_at` exist in the schema with null defaults; `--repush`/`--status`/divergence all cover both Documents; the summary carries no independent `content_hash`; native-template + README document the two-Document model.
+
 ---
 
 ## System-Wide Impact
@@ -336,7 +371,8 @@ U8  P2 spec-polish bundle                        (P2 + advisories, mostly indepe
 ## Verification
 
 The pass is complete when:
-- Each requirement R1–R14 is reflected in the named files and traceable to its unit.
+- Each requirement R1–R15 is reflected in the named files and traceable to its unit.
+- Each artifact-bearing stage pushes two Documents (summary + full) with disjoint title prefixes; the milestone synopsis links to the summary; `summary_id` exists in the schema with a null default (R15/U9).
 - The seven P1 validation traces (duplicate-doc, half-create heal, loop recovery, drift-aware status, duplicate-project, dead-project, single-source done-signal) pass when walked through the revised prose.
 - A `--dry-run` of a full create+push writes nothing and prints `would:` at every mutation site.
 - The existing `~/.claude/.linear-project.yaml` still validates against the v1.1 schema.
