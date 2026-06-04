@@ -259,14 +259,28 @@ b. **Milestone synopsis points at the summary, not the full Document.** Update t
 - `get_project(includeResources: true)` is the Linear-side cross-check (returns documents, links, attachments).
 - Title prefixes are a fallback match only when config has no id: `{Stage} (full) —` for the full Document, `{Stage} —` for the summary.
 
-**`--status` is strictly read-only and drift-aware (required):** it MUST run **Reconcile state** (`--status` row — `get_project(includeMilestones, includeResources)`) and report each stage's state **against live Linear**, not solely from cached `pushed_at`. It flags divergence read-only and **writes nothing** — no recreate, no adopt, no config write. It checks **both** the full Document (`documents.<stage>.id`) and the summary (`summary_id`) against live Linear; a stage missing either is divergent. Example divergence line: `Plan — summary present, but full Document MISSING in Linear (deleted in UI). Run /linear-project to heal.` Healing happens only on a mutating run, never under `--status`.
+**`--status` is strictly read-only and drift-aware (required):** it MUST run **Reconcile state** (`--status` row — `get_project(includeMilestones, includeResources)`) and report state **against live Linear**, not solely from cached `pushed_at`. It flags divergence read-only and **writes nothing** — no recreate, no adopt, no config write. Healing happens only on a mutating run, never under `--status`.
+
+- **`mode: ce`** — report each of the six stages; check **both** the full Document (`documents.<stage>.id`) and the summary (`summary_id`) against live Linear; a stage missing either is divergent. Example divergence line: `Plan — summary present, but full Document MISSING in Linear (deleted in UI). Run /linear-project to heal.`
+- **`mode: custom`** — report the **user-defined milestones** (from the ordered `milestones` list) and the **Discovery / Plan single Documents** (`documents.discovery.id` / `documents.plan.id`) against live Linear. There is no summary to check (single Document per slot). A milestone in config but missing in Linear, or a Document id that no longer resolves, is divergent. Example: `Discovery — cached as pushed but MISSING in Linear (deleted in UI). Run /linear-project to heal.`
 
 **Config ↔ Linear divergence reconciliation** (Linear is authoritative for existence; applies on a **mutating run**, never under `--status`):
 
 - Config has a full-doc id (`documents.<stage>.id`) or `summary_id` but it's **missing in Linear** (deleted) → recreate that Document, re-cache the new id. The summary recreate regenerates from the full artifact and re-links to the full Document.
 - A `{Stage} (full) —` or `{Stage} —` Document exists in Linear but is **not in config** (created out-of-band, e.g. native-template path) → adopt its id into the matching slot (`id` or `summary_id`) (heal; do not duplicate).
 
-**`--repush [stage]`:** first **validate `[stage]`** against `{brainstorm, plan}` — reject any other value ("`<stage>` is not a pushable stage; valid: brainstorm, plan"). Then guard on prior push: if `documents.<stage>.id` is null (never pushed), **refuse** with "nothing to re-push for `<stage>` — run `--push-<stage>` first". Otherwise re-push **both Documents**: update the full Document by its config-stored `id` (`save_document` with `id`) to the latest git content and **re-record the normalized `content_hash`** (Step 6); then **regenerate the summary** from the updated full artifact and update it by `summary_id`. If either update-by-id returns not-found (the Document was deleted), fall back to recreate + re-cache the new id for that slot. Without `--repush`, leave an existing snapshot untouched. `--repush` is for re-snapshotting an artifact whose *shape* hasn't changed (typo fix, small edit) — not for evolving the project (see next step); it re-snapshots without firing the classification prompt.
+**`--repush [stage]` (mode-aware validation — D7):** first **validate `[stage]` against the project's actual `mode`**:
+   - **`mode: ce`** → valid values `{brainstorm, plan}`.
+   - **`mode: custom`** → valid values `{discovery, plan}`.
+   - Reject a value that is not valid for the project's mode with a **mode-aware hint**: e.g. `discovery is not a pushable stage for a CE project; valid: brainstorm, plan` / `brainstorm is not a pushable stage for a custom project; valid: discovery, plan`. (Note `plan` is valid in both modes but resolves to different Documents — the CE two-Document plan vs the custom single Plan Document.)
+
+   Then guard on prior push: if the stage's `documents.<stage>.id` is null (never pushed), **refuse** with "nothing to re-push for `<stage>` — push it first". Otherwise re-push:
+   - **`mode: ce`** → re-push **both Documents**: update the full Document by its config-stored `id` (`save_document` with `id`) to the latest git content and **re-record the normalized `content_hash`** (Step 6); then **regenerate the summary** from the updated full artifact and update it by `summary_id`.
+   - **`mode: custom`** → re-push the **single** Document for that slot via the single-Document push guard (update-by-id to the latest local `*-discovery.md` / `*-ops-plan.md` content, re-record the normalized `content_hash`). No summary to regenerate.
+
+   In either mode, if update-by-id returns not-found (the Document was deleted), fall back to recreate + re-cache the new id for that slot. Without `--repush`, leave an existing snapshot untouched. `--repush` is for re-snapshotting an artifact whose *shape* hasn't changed (typo fix, small edit) — not for evolving the project; it re-snapshots without firing the classification prompt.
+
+   The stage-named **`--push-brainstorm` / `--push-plan`** flags are **CE-only**. Invoked against a `mode: custom` project, they fail loud with the mode-aware hint (custom mode re-pushes by re-running the bare path or `--repush {discovery, plan}`).
 
 ### 6. Post-create change classification
 
@@ -322,7 +336,9 @@ The read-then-create guard heals a partially-created list (creates only the mile
 
 ### 7. Summary output
 
-Print to the user:
+Print to the user. **The template branches on `mode`** — CE renders the fixed six-stage block; custom renders the user-defined milestones + the two project-level Documents.
+
+**`mode: ce`:**
 
 ```
 Linear project — {YYYY-MM-DD HH:MM}
@@ -340,7 +356,23 @@ Linear project — {YYYY-MM-DD HH:MM}
 Config: .linear-project.yaml ({created | updated})
 ```
 
-Under `--status` (and whenever a run has performed the Reconcile read), the Brainstorm/Plan status lines derive from the **live Linear read**, not solely from cached `pushed_at` — a stage whose full Document or summary is cached as pushed but missing in Linear renders as a divergence line (e.g. `pushed <date> — full Document MISSING in Linear, run to heal`), not a bare `pushed`. A healthy stage shows both the summary and full Document present.
+**`mode: custom`:**
+
+```
+Linear project (custom) — {YYYY-MM-DD HH:MM}
+  Project:        {name} → {url}
+  Milestones:     {N} present {(created M new) if any}
+    {for each user-defined phase, in order}: {phase name}
+  Documents:
+    Discovery     {pushed <date> | empty}
+    Plan          {pushed <date> | empty}
+
+Config: .linear-project.yaml ({created | updated})
+```
+
+The custom summary lists the owner's milestones in order and the two single Documents; it shows **no per-milestone progress hint** (these are pure execution-tracking phases — the owner manages progress directly in Linear) and **no CE review/CE stages**.
+
+Under `--status` (and whenever a run has performed the Reconcile read), status lines derive from the **live Linear read**, not solely from cached `pushed_at` — a Document cached as pushed but missing in Linear renders as a divergence line (e.g. CE `pushed <date> — full Document MISSING in Linear, run to heal`; custom `Discovery — pushed <date>, MISSING in Linear, run to heal`), not a bare `pushed`. A healthy CE stage shows both the summary and full Document present; a healthy custom slot shows its single Document present.
 
 In `--dry-run`, prefix every write line with `would:` and write nothing.
 
@@ -364,6 +396,9 @@ In `--dry-run`, prefix every write line with `would:` and write nothing.
 - **Cached project not found / archived** (`get_project` on `linear_project_id` returns not-found/archived) → fail loud; offer confirm-to-clear (Step 3 dead-project recovery). On confirm, archive the dead id to `previous_projects` and recreate. Never silently recreate from a dead id.
 - **403 on an adopted project id** (`save_*` returns forbidden) → fail loud as a permissions error: "the Linear token lacks write access to this project — check team membership / project access." This is distinct from a 401 re-auth; do not re-auth-prompt and do not retry.
 - **`.linear-project.yaml` malformed** → fail loud with the file path; do not silently recreate it.
+- **Custom path — discovery floor unsatisfied** → do **not** create the project. The uncertainty / open-decision floor (Step C.1, `references/custom-milestone-mode.md`) is non-skippable; if the owner has not surfaced what's uncertain, hold and ask, even when milestones were pasted. A custom project is never produced from elicitation alone.
+- **Cross-mode stage flag** (`--repush <stage>` or `--push-brainstorm`/`--push-plan` whose stage is not valid for the project's `mode`) → fail loud with the **mode-aware hint** (e.g. "`brainstorm` is not a pushable stage for a custom project; valid: discovery, plan"). Stage-named `--push-*` flags are CE-only. Do not silently no-op or guess.
+- **Mode mis-pick** (the project-kind question is a one-shot gate; CE and custom schemas are disjoint, so there is no in-skill conversion) → point at the documented recovery path: archive the Linear project, clear `linear_project_id`/`mode` from `.linear-project.yaml`, and re-run to pick the other mode. The skill does not convert a project between modes in v1.
 
 ## MCP target
 
