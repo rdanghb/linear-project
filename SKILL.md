@@ -1,13 +1,15 @@
 ---
 name: linear-project
-description: Turn a completed Compound Engineering brainstorm into a fully-formed Linear project under the RevOps team — scaffolds the six CE workflow milestones (Brainstorm, Plan, Work, AI Review, Human Review, CE), populates the project page, and pushes each stage's markdown artifact as a project-scoped Linear Document with a linked milestone synopsis. Use when the user says "set up a Linear project", "push this to Linear", "create the Linear project for this", "scaffold the CE project", or invokes /linear-project. Self-contained — discovers and caches its own Linear team. Requires the `linear-server` HTTP MCP at https://mcp.linear.app/mcp.
+description: Turn a completed Compound Engineering brainstorm into a fully-formed Linear project under the RevOps team — scaffolds the six CE workflow milestones (Brainstorm, Plan, Work, AI Review, Human Review, CE), populates the project page, and pushes each stage's artifact as two project-scoped Linear Documents — a plain-language summary (primary) plus the full markdown — with a linked milestone synopsis. Use when the user says "set up a Linear project", "push this to Linear", "create the Linear project for this", "scaffold the CE project", or invokes /linear-project. Self-contained — discovers and caches its own Linear team. Requires the `linear-server` HTTP MCP at https://mcp.linear.app/mcp.
 ---
 
 # linear-project
 
-Create and maintain one Linear project that mirrors the Compound Engineering workflow, so a project's stage and progress are legible to teammates and stakeholders who don't live in the terminal. The skill scaffolds a fixed six-milestone spine, populates the project page from a CE brainstorm, and pushes each stage's markdown artifact into Linear as a native Document with a linked milestone synopsis.
+Create and maintain one Linear project that mirrors the Compound Engineering workflow, so a project's stage and progress are legible to teammates and stakeholders who don't live in the terminal. The skill scaffolds a fixed six-milestone spine, populates the project page from a CE brainstorm, and pushes each stage's artifact into Linear as two native Documents — a plain-language summary (primary, reader-facing) plus the full markdown it links to — with a milestone synopsis that points at the summary.
 
 **Linear is the source of truth for project/milestone state. Git is canonical for artifact content.** A push is a visibility snapshot, not a live mirror — see "Post-create change classification" for how the skill handles work that evolves after creation.
+
+**Reconcile reads existence, never lifecycle.** Every mutating path first reads current Linear state and reconciles it against cached config (see "Reconcile state"). That read inspects **existence** — "does this project / milestone / Document id still resolve in Linear?" — and acts on it (this is how `--status` detects a Document deleted in the UI). It must **never** import Linear-owned **lifecycle/workflow state** (project status planned/started/done, milestone progress) as authoritative content input. Git + config remain authoritative for content; Linear owns lifecycle state. This delivery is one-directional: do not treat "one-directional delivery" as license to skip the existence read — existence reconciliation and lifecycle-state import are different things.
 
 **This skill is self-contained and has no Atlas coupling.** It discovers and caches its own team in a repo-local `.linear-project.yaml`. It never reads `.atlas-config.yaml` and never touches Atlas themes, commitments, stakeholders, or ledger records.
 
@@ -37,16 +39,43 @@ milestones:                      # per-stage milestone id (authoritative match k
   ai_review: <milestone-id|null>
   human_review: <milestone-id|null>
   ce: <milestone-id|null>
-documents:                       # per-stage pushed Document (authoritative match key)
-  brainstorm: { id: <doc-id|null>, pushed_at: <ISO8601|null> }
-  plan: { id: <doc-id|null>, pushed_at: <ISO8601|null> }
+documents:                       # per-stage pushed Documents (authoritative match keys)
+  # id/pushed_at/content_hash describe the FULL markdown Document (source of truth).
+  # summary_id/summary_pushed_at describe the plain-language summary Document (primary, reader-facing).
+  brainstorm: { id: <full-doc-id|null>, pushed_at: <ISO8601|null>, content_hash: <sha|null>, summary_id: <summary-doc-id|null>, summary_pushed_at: <ISO8601|null> }
+  plan: { id: <full-doc-id|null>, pushed_at: <ISO8601|null>, content_hash: <sha|null>, summary_id: <summary-doc-id|null>, summary_pushed_at: <ISO8601|null> }
+previous_projects: []            # prior projects, never destroyed: [{project_id, url, archived_at}]
 v2_of: <project-id|null>         # set when this project is a v2 of an earlier one
 last_run: <ISO8601|null>
 ```
 
-The per-stage **milestone ids and document ids are the authoritative match keys** for later pushes and updates. A `{Stage} —` title prefix is only a fallback match, used when config has no id (e.g. a project hand-created via the native-template path).
+The per-stage **milestone ids and document ids are the authoritative match keys** for later pushes and updates. Each stage pushes **two Documents**: the **full markdown** (id = `documents.<stage>.id`) and a **plain-language summary** (id = `documents.<stage>.summary_id`). Title prefixes are only a fallback match, used when config has no id (e.g. a project hand-created via the native-template path): the summary fallback prefix is `{Stage} —` and the full-doc fallback prefix is `{Stage} (full) —`. These two prefixes are disjoint — `{Stage} (full) —` does not start with `{Stage} —` (the `(full)` segment intervenes), so a prefix match on `{Stage} —` resolves the summary unambiguously.
+
+**Schema is v1.1 and backward-compatible.** `content_hash` (per document), `summary_id` / `summary_pushed_at` (per document), and `previous_projects` (top-level) are new in v1.1. **Absent fields default to null/empty** — an existing v1 config with no `content_hash`, no `summary_id`, and no `previous_projects` keeps working unchanged; treat a missing `content_hash` as "never hashed", a missing `summary_id` as "summary never pushed", and a missing `previous_projects` as `[]`. `content_hash` powers change detection (Step 6) and same-shape skip (Step 5). `summary_id` tracks the plain-language summary Document so re-runs update it in place rather than duplicating it (Step 5). `previous_projects` is **write-mostly in v1.1**: it is populated by v2 create (Step 6) and dead-project recreate (Step 3/Errors) and read by nothing beyond preserving the prior mapping — it earns its keep as a non-destructive record of superseded projects, not as a feature. The single active `linear_project_id` + `milestones` + `documents` block remains the "current project" pointer.
+
+**Why two Documents per stage.** Linear is the source of truth for *legibility* to teammates and stakeholders who don't live in the terminal — that is the skill's adoption goal. A wall of technical plan markdown pasted into a Linear Document is not legible to that audience. So each stage pushes a **plain-language summary Document as the primary, reader-facing artifact** and the **full markdown as a second Document** the summary links to for technical depth. The milestone synopsis points at the summary. `content_hash` stays on the **full** Document (the source of truth); the summary is **regenerated from the full artifact whenever the full Document changes** (Step 5/6), so it never drifts from the content it summarizes.
 
 ## Steps
+
+**`--dry-run` suppresses every write (required at each call site, not just the summary).** Under `--dry-run`, no `save_project` / `save_milestone` / `save_document` call and no `.linear-project.yaml` write executes — including first-run team discovery (print `would: write team_id <id>` instead of writing). Wrap **each** mutation site with the `would:` prefix as it is reached, not only the Step 7 summary. Read calls (`list_teams`, `list_projects`, `get_project`) still run so the preview is accurate. Blocking prompts are simulated/skipped (state the default that would be used). The dry run reports what *would* change and changes nothing.
+
+### Reconcile state (shared primitive)
+
+Every mutating path begins by reconciling Linear reality against cached config. The **read + compare** half is shared; the **heal action differs per path** — do not collapse the five heal policies into one verb (create has no cached project to read yet and reconciles against `list_projects` instead; `--status` must never write). Cite the relevant row by name from the steps below rather than re-specifying it.
+
+**Shared read + compare:** for an existing project, call `get_project(includeMilestones: true, includeResources: true)` and compare the returned milestones and Documents against the cached `milestones` / `documents` ids in `.linear-project.yaml`. Note which cached ids still resolve, which are missing in Linear, and which Linear objects exist with no cached id.
+
+**Per-path heal table:**
+
+| Path | Read source | Heal policy |
+|------|-------------|-------------|
+| `--status` (Step 7 / Step 5) | `get_project(includeMilestones, includeResources)` | **Report-only** — flag divergence, never write or recreate |
+| Scaffold (Step 4) | `get_project(includeMilestones)` | Create missing milestones (idempotent guard) |
+| Push (Step 5) | `get_project(includeResources)` | Adopt-or-update the Document by id |
+| Create (Step 3) | `list_projects` (+ `get_project` per candidate) | Adopt an existing matching project, else create |
+| Dead id (Step 2) | `get_project` → not-found/archived | **Fail loud** — confirm-to-clear, never silent recreate |
+
+Reconcile reads **existence** only and never imports Linear lifecycle/state as content input (see the "Reconcile reads existence, never lifecycle" principle above).
 
 ### 1. First-run team discovery
 
@@ -58,6 +87,8 @@ c. Prompt: "Which team should hold this CE project?" (default to the RevOps team
 d. Write `team_id` + `team_key` into `.linear-project.yaml`.
 e. Continue to the smart-default router (do not exit — discovery is not a terminal step).
 
+If `team_id` is **already set**, validate it against `list_teams` before using it (R11): if the cached `team_id` is absent from / inaccessible in the returned teams, fail loud per Errors ("wrong / inaccessible cached `team_id`") rather than calling other tools against an unknown team.
+
 Discovery uses only `list_teams` and this skill's own `.linear-project.yaml`. It reads no external config.
 
 ### 2. Smart-default router (bare `/linear-project`)
@@ -66,7 +97,9 @@ Discovery uses only `list_teams` and this skill's own `.linear-project.yaml`. It
 |---|---|---|
 | No `linear_project_id` | No | Stop. Tell the owner to run `/ce-brainstorm` first (AE2). |
 | No `linear_project_id` | Yes | Run the create lifecycle (Step 3) → scaffold milestones (Step 4) → push Brainstorm (Step 5). |
-| Has `linear_project_id` | — | Inspect state (Step 5 state inspection); push any new stage artifact not yet pushed; report status (Step 7). |
+| Has `linear_project_id` | — | **Dead-id guard first** (Step 3 / Errors: if `get_project` on the cached id returns not-found/archived, fail loud — confirm-to-clear, never silent recreate). Then **re-run the Step 4 scaffold** (its idempotent guard self-heals a half-built spine); inspect state (Step 5); push any not-yet-pushed Brainstorm or Plan artifact (the only two artifact-bearing stages); report status (Step 7). |
+
+The "Has project" branch runs the Step 4 scaffold **every time**, not only on create. Step 4's read-then-create guard makes this safe (no duplicates), and it is what heals a project whose milestone loop died partway (e.g. an OAuth lapse after 3 of 6 milestones).
 
 Explicit flags (`--create`, `--push-*`, `--repush`, `--status`) override the router and run that path directly.
 
@@ -82,21 +115,41 @@ b. Derive the project page fields from the brainstorm:
 c. Prompt the owner (blocking question tool) for:
    - **Priority** — 0=None, 1=Urgent, 2=High, 3=Medium, 4=Low.
    - **Start date** and **Target date** (YYYY-MM-DD).
-d. Read the git repo URL: `git remote get-url origin`. Fold it into the Brief as a markdown link (`[repo](<url>)`). **There is no project-link MCP tool** — the repo URL lives in the Brief, not a separate link resource (R4). If there is no `git remote`, warn and continue without the link.
-e. Create the project:
+d. Read the git repo URL: `git remote get-url origin`. Fold it into the Brief as a markdown link (`[repo](<url>)`). **There is no project-link MCP tool** — the repo URL lives in the Brief, not a separate link resource (R4). If there is no `git remote`, warn and continue without the link. Also embed a **stable build-key marker** in the Brief — a machine-readable line `linear-project-key: <sha of (repo-remote-URL + brainstorm filename)>`. This key survives project renames and Brief prose edits and disambiguates multiple builds in one repo; it is the primary key the pre-create adoption query (step d.2) and any future adoption match on.
+
+d.1. **Pre-create adoption query (Reconcile state, Create row — required before any `save_project`):** query `list_projects` scoped to `team_id` and look for an already-existing project for this build, matching in priority order (Decision 3):
+   1. **Build key (primary):** the `linear-project-key:` marker in the project Brief.
+   2. **Repo URL (secondary):** the repo remote URL in the Brief (for projects created before the marker existed).
+   3. **Brainstorm-derived name (tertiary):** name match, only when neither key nor URL is available.
+
+   **`list_projects` field-shape fallback:** if `list_projects` does not return each project's Brief/description, the build-key and URL arms cannot be evaluated from the list call alone. In that case, match by **name first** to get a small candidate set, then call `get_project` on each name-near candidate to read its Brief and run the build-key / URL cross-check. Do not assume `list_projects` returns the Brief.
+
+d.2. **Adopt-or-create decision:**
+   - **Match found →** surface the matched project's **owner/lead + team** (from the query result) and prompt the owner to **adopt** it: write the existing project's id + url (and, via the Step 4 scaffold + Step 5 reconcile, its milestone/Document ids) into local config instead of creating. Adoption is the cross-machine dedup mechanism — config stays gitignored, so a teammate on a fresh clone adopts rather than duplicates.
+   - **Multiple matches** (e.g. monorepo, same repo URL across builds) → list them and have the owner pick. **Never auto-adopt the first.**
+   - **No match, or adoption declined →** proceed to create (step e).
+
+e. Create the project (only when step d.2 resolves to "create"):
    ```
    save_project(
      name        = <Name>,
      summary     = <Short Description ≤255>,
-     description = <Brief + repo markdown link>,
+     description = <Brief + repo markdown link + linear-project-key marker>,
      priority    = <0-4>,
      startDate   = <start>,
      targetDate  = <target>,
      addTeams    = [team_id],
    )
    ```
-f. Capture the returned project id + url into `.linear-project.yaml`.
+   Create sets `name` / `summary` / `description` (+ milestones in Step 4) only. It does **not** write or later overwrite Linear-owned lifecycle/state fields (status, progress) — those belong to Linear (R14).
+f. Capture the returned project id + url into `.linear-project.yaml` — subject to the read-back rule below.
+f.1. **Concurrent-create detection:** immediately after `save_project`, re-run the build-key query (d.1). If it now returns **more than one** matching project, another run created one concurrently — surface `duplicate detected — another run created a project for this build concurrently` with a manual-merge hint (pick one project, archive the other, point config at the keeper). This is the documented residual of the non-atomic `list_projects`-then-create gap (README + Risks).
 g. On `save_project` failure: do NOT write config; fail loud with the recovery hint (Errors). Do not proceed to milestones.
+h. **Authz boundary on adopted ids:** being able to *read* an adopted project does not guarantee *write* access. If a later `save_milestone` / `save_document` on an adopted id returns **403**, fail loud as a permissions error (distinct from a 401 re-auth — see Errors/R10); do not retry.
+
+**Dead-project recovery (fires on the Step 2 router's "Has `linear_project_id`" branch, before scaffold/push):** run **Reconcile state** (Dead-id row) — `get_project` on the cached `linear_project_id`. If it returns **not-found or archived**, the cached project is dead. **Fail loud** and offer **confirm-to-clear** (same interaction shape as the Step 1 team-discovery prompt): "the cached Linear project no longer exists — clear it and recreate, or restore it in Linear?" On confirm, the skill itself clears the active pointer (do not instruct a manual yaml edit), and **before** recreating, pushes the dead `{project_id, url}` onto `previous_projects` with `archived_at` (symmetry with the v2 path, Step 6) so the dead id is preserved, not discarded. Then recreate via the normal create lifecycle (including the adoption query). **Never silently recreate from a dead id**, and never write into a tombstoned/archived project. See the matching Errors entry.
+
+**Verify-before-record (read-back rule — applies to every `save_*` call site in Steps 3, 4, 5):** never write an id (or hash) to `.linear-project.yaml` until the `save_*` call has returned a non-error result with a non-null id — and, for `save_document`, non-empty content. If the call returns an error envelope or a null/empty result, do **not** record it; surface the failure and retry-or-abort per the Errors retry policy (R10). A config entry must always point at a write that actually landed.
 
 ### 4. Six-milestone scaffold (idempotent)
 
@@ -104,18 +157,17 @@ Create the fixed CE spine, in order: **Brainstorm, Plan, Work, AI Review, Human 
 
 **Idempotent read-then-create guard** (required — `save_milestone` does NOT dedupe by name; a second create with the same name makes a second milestone):
 
-a. Read existing milestones first: `get_project(includeMilestones: true)` (or `list_milestones`).
+a. Read existing milestones first: `get_project(includeMilestones: true)`.
 b. For each of the six stages, in order: create the milestone only if a milestone with that name is absent. Leave existing ones untouched.
    ```
    save_milestone(project = <project-id>, name = <stage>, description = <stub + done-signal>)
    ```
-c. Capture each returned milestone id into `.linear-project.yaml` under `milestones.<stage>`.
-d. Each milestone's description stub states its **done-signal** (from `references/milestones.md`):
-   - Brainstorm / Plan → "Done when the stage artifact is pushed here as a Document."
-   - Work → "Done when owner-set completeness reaches 100%. Repo: <link>."
-   - AI Review → "Done when both reviews are captured." Pre-seed two slots: **Claude review** and **Codex review**.
-   - Human Review → "Done on stakeholder UAT signoff."
-   - CE → "Ongoing — fed post-launch and after each bug triaged via /ce-compound. Never closed like a build milestone."
+c. **Incremental writeback (required):** capture each returned milestone id into `.linear-project.yaml` under `milestones.<stage>` **immediately after each successful `save_milestone`**, not at the end of the loop — a verified id (Step 3 read-back) must be persisted before moving to the next stage, so an interruption never orphans an already-created milestone.
+
+   **Continue-on-error policy:** if one `save_milestone` fails, do not abort the whole scaffold. Record the milestones that already succeeded (their ids are already persisted via incremental writeback), surface the failed stage in the summary (Step 7), and rely on the next run — which re-enters this scaffold via the self-healing router — to create the remaining milestones. Distinguish **transient** errors (timeout/429/5xx → bounded retry per Errors/R10) from **terminal** ones (401/403/4xx → fail loud, no retry).
+d. Each milestone's description stub states its **done-signal**. **`references/milestones.md` is the single source of truth for the exact stub strings — use the "Milestone description stubs" block there verbatim; do not restate the wording here.** Two skill-mechanics notes that are not part of the stub text:
+   - **Work:** there is **no numeric milestone-progress MCP setter** — the owner records % in the milestone description by hand (manual boundary).
+   - **AI Review:** pre-seed the two capture slots (**Claude review**, **Codex review**) exactly as the stub in `references/milestones.md` shows.
 
 The read-then-create guard — not the MCP — is what enforces the six-milestone spine. Re-running the scaffold on an existing project must not duplicate milestones.
 
@@ -124,37 +176,67 @@ The read-then-create guard — not the MCP — is what enforces the six-mileston
 **Push a stage artifact** (Brainstorm in the create lifecycle; Plan and others when their stage completes):
 
 a. Locate the stage's git markdown (Brainstorm → `docs/brainstorms/*-requirements.md`; Plan → `docs/plans/*-plan.md`; latest-by-date, confirm if ambiguous).
-b. Create the Document:
+
+Each push writes **two Documents** — the **full markdown** (source of truth) and a **plain-language summary** (primary, reader-facing). Both are idempotent (update-by-id, never duplicate). The full Document is pushed first so the summary can link to it.
+
+**a.1 — Full Document.** Run the **idempotent push guard** (required — re-running a push must never create a duplicate Document; this mirrors the Step 4 milestone guard, applies to the explicit `--push-brainstorm` / `--push-plan` flags AND the bare-run push, not only the smart default). Before `save_document`, run **Reconcile state** (Push row — `get_project(includeResources)`):
+   - If `documents.<stage>.id` is set and still resolves in Linear → update-by-id (`save_document` **with** `id`), do not create.
+   - Else if a `{Stage} (full) —` Document exists in Linear but config has no id (out-of-band create, e.g. native-template path) → adopt its id into config, then update by id; do not create.
+   - Else (neither config nor Linear has a matching full Document) → create:
    ```
-   save_document(project = <project-id>, title = "{Stage} — {Project Name}", content = <git markdown>)
+   save_document(project = <project-id>, title = "{Stage} (full) — {Project Name}", content = <git markdown>)
    ```
-c. Capture the returned doc id + `pushed_at` into config under `documents.<stage>`.
-d. Update the stage milestone (by its config-stored id) with a synopsis + a link to the Document + the canonical git path:
+   Capture the returned full-doc id + `pushed_at` + normalized `content_hash` (Step 6, Decision 4) into config under `documents.<stage>` — only after verifying the write returned a non-null id and non-empty content (Step 3 read-back rule).
+
+**a.2 — Summary Document.** Generate a **plain-language summary** of the stage artifact — a "what we did and why, in simpler terms" recap for readers who don't live in the terminal (no implementation jargon, no file paths; a few short paragraphs or bullets). The skill (the agent at push time) generates this from the full artifact. End the summary with a link to the full Document from a.1 (e.g. `Full detail: [{Stage} (full) — {Project Name}](<full-doc-url>)`). Then run the same guard against the **summary** id/title:
+   - If `documents.<stage>.summary_id` is set and still resolves → update-by-id.
+   - Else if a `{Stage} —` Document (summary prefix; not `{Stage} (full) —`) exists in Linear but config has no `summary_id` → adopt its id, then update by id.
+   - Else → create:
    ```
-   save_milestone(id = <milestones.<stage>>, description = <short synopsis + Document link + git path>)
+   save_document(project = <project-id>, title = "{Stage} — {Project Name}", content = <plain-language summary + link to full doc>)
+   ```
+   Capture the returned summary-doc id + `summary_pushed_at` into config under `documents.<stage>` (read-back rule). The summary has **no** separate `content_hash` — it is derived from the full Document, whose hash governs regeneration (Step 6).
+
+b. **Milestone synopsis points at the summary, not the full Document.** Update the stage milestone (by its config-stored id) with a short synopsis + a link to the **summary** Document + the canonical git path (the summary itself links onward to the full Document):
+   ```
+   save_milestone(id = <milestones.<stage>>, description = <short synopsis + summary-Document link + git path>)
    ```
 
 **State inspection** (drives `--status` and the smart default):
 
-- The **config-stored per-stage document id is the authoritative "is this pushed?" key.**
+- The **config-stored per-stage `id` (full Document) is the authoritative "is this pushed?" key.** `summary_id` tracks the summary Document alongside it.
 - `get_project(includeResources: true)` is the Linear-side cross-check (returns documents, links, attachments).
-- The `{Stage} —` title prefix is a fallback match only when config has no id.
+- Title prefixes are a fallback match only when config has no id: `{Stage} (full) —` for the full Document, `{Stage} —` for the summary.
 
-**Config ↔ Linear divergence reconciliation** (Linear is authoritative for existence):
+**`--status` is strictly read-only and drift-aware (required):** it MUST run **Reconcile state** (`--status` row — `get_project(includeMilestones, includeResources)`) and report each stage's state **against live Linear**, not solely from cached `pushed_at`. It flags divergence read-only and **writes nothing** — no recreate, no adopt, no config write. It checks **both** the full Document (`documents.<stage>.id`) and the summary (`summary_id`) against live Linear; a stage missing either is divergent. Example divergence line: `Plan — summary present, but full Document MISSING in Linear (deleted in UI). Run /linear-project to heal.` Healing happens only on a mutating run, never under `--status`.
 
-- Config has a doc id but it's **missing in Linear** (deleted) → recreate the Document, re-cache the new id.
-- A `{Stage} —` Document exists in Linear but is **not in config** (created out-of-band, e.g. native-template path) → adopt its id into config (heal; do not duplicate).
+**Config ↔ Linear divergence reconciliation** (Linear is authoritative for existence; applies on a **mutating run**, never under `--status`):
 
-**`--repush [stage]`:** update the existing Document by its config-stored id (`save_document` with `id`) to the latest git content. If update-by-id returns not-found (the Document was deleted), fall back to recreate + re-cache the new id. Without `--repush`, leave an existing snapshot untouched. `--repush` is for re-snapshotting an artifact whose *shape* hasn't changed (typo fix, small edit) — not for evolving the project (see next step).
+- Config has a full-doc id (`documents.<stage>.id`) or `summary_id` but it's **missing in Linear** (deleted) → recreate that Document, re-cache the new id. The summary recreate regenerates from the full artifact and re-links to the full Document.
+- A `{Stage} (full) —` or `{Stage} —` Document exists in Linear but is **not in config** (created out-of-band, e.g. native-template path) → adopt its id into the matching slot (`id` or `summary_id`) (heal; do not duplicate).
+
+**`--repush [stage]`:** first **validate `[stage]`** against `{brainstorm, plan}` — reject any other value ("`<stage>` is not a pushable stage; valid: brainstorm, plan"). Then guard on prior push: if `documents.<stage>.id` is null (never pushed), **refuse** with "nothing to re-push for `<stage>` — run `--push-<stage>` first". Otherwise re-push **both Documents**: update the full Document by its config-stored `id` (`save_document` with `id`) to the latest git content and **re-record the normalized `content_hash`** (Step 6); then **regenerate the summary** from the updated full artifact and update it by `summary_id`. If either update-by-id returns not-found (the Document was deleted), fall back to recreate + re-cache the new id for that slot. Without `--repush`, leave an existing snapshot untouched. `--repush` is for re-snapshotting an artifact whose *shape* hasn't changed (typo fix, small edit) — not for evolving the project (see next step); it re-snapshots without firing the classification prompt.
 
 ### 6. Post-create change classification
 
-When a project already exists and the underlying work has **changed in shape** (not just a typo — new scope, materially different plan, a follow-on effort), do NOT silently re-snapshot. Prompt the owner to classify the change (blocking question tool):
+**Content-hash change detection (Decision 4 — the trigger).** The hash lives on the **full** Document (`documents.<stage>.content_hash`) — it is the source of truth; the summary has no independent hash and is **regenerated from the full artifact every time the full Document is (re-)pushed**, so it never drifts from what it summarizes. Every push records a normalized `content_hash` of the artifact in config. On a **bare run over an already-pushed stage**, compute the git artifact's normalized hash and compare it to the cached hash:
+
+- **Equal hash →** already current; no-op (do not re-push, do not prompt).
+- **Differing hash →** the pushed artifact has changed; do **not** silently no-op and do **not** blindly overwrite. Surface the change and route to the classification prompt below. (This is the conscious, minimal extension that makes drift *visible* via a prompt — it deliberately does not *auto-sync*, which stays out of scope.)
+
+**Normalization rule (load-bearing, not an execution detail).** Hash a **normalized** form so cosmetic churn never fires the heavyweight prompt: line endings → LF, strip trailing whitespace, **exclude YAML frontmatter** from the hashed body, then SHA-256 over the normalized body. Without normalization, a CRLF↔LF difference or an editor reformatting frontmatter would flip the hash with no semantic change and train the owner to dismiss the prompt. (The exact algorithm beyond "SHA-256 over the normalized body" is an execution detail; the normalization rule itself is not.)
+
+When the work has **changed in shape** (not just a typo — new scope, materially different plan, a follow-on effort), prompt the owner to classify the change (blocking question tool):
 
 - **(a) Post-hoc milestone** — an incremental change or addition. Append a new milestone *after* CE on the existing project (the six-milestone CE spine stays intact). Use `save_milestone(project, name = <post-hoc name>, description = <what changed + its own done-signal>)`.
-- **(b) New v2 project** — a significant evolution. Run the create lifecycle (Step 3) for a fresh six-milestone project; set `v2_of: <v1-project-id>` in the new project's config and add a markdown back-link to the v1 project in the new project's Brief.
+- **(b) New v2 project** — a significant evolution. **Strict ordering, verify before overwrite** (this path is itself a partial-failure surface, so it must not reintroduce the bug the rest of this skill hardens):
+   1. Append the current active `{linear_project_id, url, archived_at}` to `previous_projects` and **confirm it persisted** to `.linear-project.yaml`.
+   2. Run the create lifecycle (Step 3) for a fresh six-milestone project and **verify the new project's id** (read-back rule).
+   3. **Only then** swap the active `linear_project_id`/`linear_project_url` to the new project and set `v2_of: <v1-project-id>`. Add a markdown back-link to the v1 project in the new project's Brief.
 
-Rationale: a milestone silently diverging from git undercuts the "Linear as source of truth" adoption goal. Forcing an explicit post-hoc-vs-v2 call keeps Linear legible. `--repush` never triggers this prompt — it is scoped to unchanged-in-shape re-snapshots.
+   Never overwrite the active pointer before the v1 entry is durably in `previous_projects` and the new id is verified — an interruption at any point must always leave a recoverable pointer to v1.
+
+Rationale: a milestone silently diverging from git undercuts the "Linear as source of truth" adoption goal. Forcing an explicit post-hoc-vs-v2 call keeps Linear legible. `--repush` never triggers this prompt — it is scoped to unchanged-in-shape re-snapshots (it re-snapshots and re-records the hash without classification).
 
 ### 7. Summary output
 
@@ -176,6 +258,8 @@ Linear project — {YYYY-MM-DD HH:MM}
 Config: .linear-project.yaml ({created | updated})
 ```
 
+Under `--status` (and whenever a run has performed the Reconcile read), the Brainstorm/Plan status lines derive from the **live Linear read**, not solely from cached `pushed_at` — a stage whose full Document or summary is cached as pushed but missing in Linear renders as a divergence line (e.g. `pushed <date> — full Document MISSING in Linear, run to heal`), not a bare `pushed`. A healthy stage shows both the summary and full Document present.
+
 In `--dry-run`, prefix every write line with `would:` and write nothing.
 
 ## Deferred-to-implementation defaults (resolved here)
@@ -186,10 +270,17 @@ In `--dry-run`, prefix every write line with `would:` and write nothing.
 
 ## Errors
 
-- **Linear MCP unavailable / OAuth expired** → fail loud with the recovery hint: "Re-run `claude mcp add --transport http linear-server https://mcp.linear.app/mcp` and re-authenticate in the browser, then re-run /linear-project." Never silently no-op.
+- **Transient MCP error** (timeout, 429, 5xx) → retry the failed call up to a small bounded N (**≤3**) with exponential backoff before giving up. Only transient classes are retried.
+- **401 (auth expired)** → fail loud with the re-auth hint: "Re-run `claude mcp add --transport http linear-server https://mcp.linear.app/mcp` and re-authenticate in the browser, then re-run /linear-project." Never silently no-op. **Do not retry.**
+- **403 (forbidden / no write access)** → fail loud with a permissions message ("the Linear token lacks write access to this project — check team membership / project access"). This is *not* a re-auth case (re-auth won't help) and is a realistic outcome of adopting a project (Step 3 h). **Do not retry, do not re-auth-prompt.**
+- **Other 4xx** → fail loud; never retry.
+- **Linear MCP unreachable at startup** → restart Claude Code (the MCP loads at startup) and re-authenticate if prompted.
+- **Wrong / inaccessible cached `team_id`** → after reading a cached `team_id`, cross-check it against `list_teams`; if it is absent or inaccessible, fail loud ("cached team_id is not in your accessible teams — fix `team_id` in `.linear-project.yaml` or delete the file to re-run discovery"). Do not proceed against an unknown team.
 - **No brainstorm artifact found on create** → stop with: "No brainstorm found. Run `/ce-brainstorm` first, then re-run /linear-project." (AE2)
 - **`save_project` fails on create** → do not write config; surface the error; do not create milestones.
 - **Per-stage API error during push** → preserve config (do not corrupt it), continue with other stages, surface the failed stage in the summary.
+- **Cached project not found / archived** (`get_project` on `linear_project_id` returns not-found/archived) → fail loud; offer confirm-to-clear (Step 3 dead-project recovery). On confirm, archive the dead id to `previous_projects` and recreate. Never silently recreate from a dead id.
+- **403 on an adopted project id** (`save_*` returns forbidden) → fail loud as a permissions error: "the Linear token lacks write access to this project — check team membership / project access." This is distinct from a 401 re-auth; do not re-auth-prompt and do not retry.
 - **`.linear-project.yaml` malformed** → fail loud with the file path; do not silently recreate it.
 
 ## MCP target
@@ -201,7 +292,9 @@ Verified tools used by this skill:
 - `save_project` — create-or-update by `id`. Whole project page in one call: `name`, `summary` (≤255), `description` (markdown Brief), `priority` (0–4), `startDate`/`targetDate`, `addTeams`. **No project-link / resource-create field** — the repo URL lives in the Brief.
 - `save_milestone` — create-or-update; `id` accepts a milestone name or ID. `project` required. Does NOT dedupe by name (see Step 4 guard).
 - `save_document` — create-or-update by `id`; on create pass `title` + a single parent (`project`). Backs `--repush`.
-- `get_project` — `includeMilestones: true` (spine verification + idempotency read), `includeResources: true` (pushed-state detection).
-- `list_milestones` / `get_milestone` — milestone reads.
+- `get_project` — `includeMilestones: true` (spine verification + idempotency read), `includeResources: true` (pushed-state detection). **All milestone reads — including single-milestone reads — go through `get_project(includeMilestones: true)`. There is no `get_milestone` / `list_milestones` on the verified surface; do not call them.**
+- `list_projects` — pre-create adoption query (Step 3 d.1), scoped to `team_id`.
+
+**All `save_*` content uses real newlines, not literal `\n`** — pass actual line breaks in markdown content, never the two-character escape.
 
 If the MCP isn't reachable, restart Claude Code (the MCP loads at startup) and re-authenticate if prompted.
