@@ -25,9 +25,12 @@ Create and maintain one Linear project that mirrors the Compound Engineering wor
 
 ## Config — `.linear-project.yaml`
 
-Repo-local, written on first run. Schema:
+Repo-local, written on first run. The config has **two shapes selected by the top-level `mode` field** — `ce` (the fixed six-milestone CE spine) and `custom` (user-defined ops milestones). **`mode` is absent in v1/v1.1 configs and an absent `mode` is treated as `ce`** (backward compatible — see below). The two shapes are disjoint: a `mode: ce` config uses the stage-keyed `milestones` map and two-Document `documents` block; a `mode: custom` config uses an ordered milestone list and single-Document `documents` slots. No run ever has to disambiguate a list-vs-map block — `mode` decides.
+
+### CE shape (`mode: ce` — the default / six-milestone spine)
 
 ```yaml
+mode: ce                         # absent ⇒ ce (v1/v1.1 backward compat)
 team_id: <uuid>                  # Linear team that holds the project
 team_key: <KEY>                  # cosmetic; team_id drives all API calls
 linear_project_id: <uuid|null>   # null until --create runs
@@ -51,9 +54,38 @@ last_run: <ISO8601|null>
 
 The per-stage **milestone ids and document ids are the authoritative match keys** for later pushes and updates. Each stage pushes **two Documents**: the **full markdown** (id = `documents.<stage>.id`) and a **plain-language summary** (id = `documents.<stage>.summary_id`). Title prefixes are only a fallback match, used when config has no id (e.g. a project hand-created via the native-template path): the summary fallback prefix is `{Stage} —` and the full-doc fallback prefix is `{Stage} (full) —`. These two prefixes are disjoint — `{Stage} (full) —` does not start with `{Stage} —` (the `(full)` segment intervenes), so a prefix match on `{Stage} —` resolves the summary unambiguously.
 
-**Schema is v1.1 and backward-compatible.** `content_hash` (per document), `summary_id` / `summary_pushed_at` (per document), and `previous_projects` (top-level) are new in v1.1. **Absent fields default to null/empty** — an existing v1 config with no `content_hash`, no `summary_id`, and no `previous_projects` keeps working unchanged; treat a missing `content_hash` as "never hashed", a missing `summary_id` as "summary never pushed", and a missing `previous_projects` as `[]`. `content_hash` powers change detection (Step 6) and same-shape skip (Step 5). `summary_id` tracks the plain-language summary Document so re-runs update it in place rather than duplicating it (Step 5). `previous_projects` is **write-mostly in v1.1**: it is populated by v2 create (Step 6) and dead-project recreate (Step 3/Errors) and read by nothing beyond preserving the prior mapping — it earns its keep as a non-destructive record of superseded projects, not as a feature. The single active `linear_project_id` + `milestones` + `documents` block remains the "current project" pointer.
+**Why two Documents per stage (CE).** Linear is the source of truth for *legibility* to teammates and stakeholders who don't live in the terminal — that is the skill's adoption goal. A wall of technical plan markdown pasted into a Linear Document is not legible to that audience. So each stage pushes a **plain-language summary Document as the primary, reader-facing artifact** and the **full markdown as a second Document** the summary links to for technical depth. The milestone synopsis points at the summary. `content_hash` stays on the **full** Document (the source of truth); the summary is **regenerated from the full artifact whenever the full Document changes** (Step 5/6), so it never drifts from the content it summarizes.
 
-**Why two Documents per stage.** Linear is the source of truth for *legibility* to teammates and stakeholders who don't live in the terminal — that is the skill's adoption goal. A wall of technical plan markdown pasted into a Linear Document is not legible to that audience. So each stage pushes a **plain-language summary Document as the primary, reader-facing artifact** and the **full markdown as a second Document** the summary links to for technical depth. The milestone synopsis points at the summary. `content_hash` stays on the **full** Document (the source of truth); the summary is **regenerated from the full artifact whenever the full Document changes** (Step 5/6), so it never drifts from the content it summarizes.
+### Custom shape (`mode: custom` — user-defined ops milestones)
+
+```yaml
+mode: custom                     # set at create time on the custom path
+team_id: <uuid>
+team_key: <KEY>
+linear_project_id: <uuid|null>
+linear_project_url: <url|null>
+milestones:                      # ORDERED LIST of user-defined phases (not the stage-keyed map)
+  - { name: <phase-name>, id: <milestone-id|null> }
+  - { name: <phase-name>, id: <milestone-id|null> }
+documents:                       # single project-level Document per slot (no summary split)
+  discovery: { id: <doc-id|null>, pushed_at: <ISO8601|null>, content_hash: <sha|null> }
+  plan:      { id: <doc-id|null>, pushed_at: <ISO8601|null>, content_hash: <sha|null> }
+previous_projects: []
+v2_of: <project-id|null>
+last_run: <ISO8601|null>
+```
+
+In custom mode the **ordered `milestones` list preserves the owner's phase order** (D3); each entry's `id` is the authoritative match key once created, `name` is the create/heal key before an id exists. The `documents` block has exactly two slots — `discovery` and `plan` — each a **single project-level Document** (no `summary_id`, no two-Document split, per D5). `content_hash` lives directly on each single Document and uses the **same normalization rule as the CE path** (see Step 6 — LF newlines, strip trailing whitespace, exclude frontmatter, SHA-256 over the body); it is not restated here.
+
+**Mode also lives in the Linear project Brief.** Because `.linear-project.yaml` is gitignored, a teammate on a fresh clone has no local `mode`. At create time the skill writes a `linear-project-mode: <mode>` marker into the project Brief alongside the existing `linear-project-key` build-key marker. The adoption path reads this marker so an adopted project re-establishes its mode **before** any scaffold or push runs. Config `mode` is the fast path; the Brief marker is the fresh-clone fallback.
+
+### Schema versioning and backward compatibility
+
+**Schema is v1.2 and backward-compatible.** `mode` is new in v1.2; `content_hash` (per document), `summary_id` / `summary_pushed_at` (per document), and `previous_projects` (top-level) are from v1.1. **Absent fields default to null/empty/ce:**
+- A missing `mode` is treated as `ce` — an existing v1/v1.1 config (including the current dogfood `.linear-project.yaml`) keeps working unchanged with no `mode` key.
+- A missing `content_hash` is "never hashed"; a missing `summary_id` is "summary never pushed" (CE only); a missing `previous_projects` is `[]`.
+
+`content_hash` powers change detection (Step 6) and same-shape skip (Step 5). `summary_id` (CE only) tracks the plain-language summary Document so re-runs update it in place rather than duplicating it (Step 5). `previous_projects` is **write-mostly**: it is populated by v2 create (Step 6) and dead-project recreate (Step 3/Errors) and read by nothing beyond preserving the prior mapping — it earns its keep as a non-destructive record of superseded projects, not as a feature. The single active `linear_project_id` + `milestones` + `documents` block remains the "current project" pointer in both shapes.
 
 ## Steps
 
