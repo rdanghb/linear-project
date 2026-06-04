@@ -25,37 +25,6 @@ The mode is chosen **once, at create time**, and is fixed for the life of the pr
 - **Claude Code is already installed.** This README does not cover installing Claude Code itself.
 - A Linear account with access to the **RevOps** team (or whichever team will hold your CE projects).
 
-<!-- BEGIN UAT-SETUP-REVIEW — temporary v1 dogfood block. Remove this whole section before resharing the README more widely. -->
-
-## 📋 UAT setup review (v1 dogfood — Lee & Justin)
-
-**You two are the first people running this setup other than me.** The goal of this pass is not just to get you up and running — it's to catch every hiccup in *these instructions* so the next person who gets this README has a clean run. Treat anything that confuses you, breaks, or makes you guess as a bug in the doc, not a failure on your part.
-
-**As you go through "Setup (one-time)" below, please note:**
-
-- **Any step that was unclear** — wording you had to re-read, a term you didn't know, a choice you weren't sure how to make.
-- **Anything that errored or didn't match the doc** — exact command, exact error text, and what you expected vs. what happened.
-- **Anything missing** — a step you had to figure out yourself that isn't written down (e.g. a permission you had to request, a tool you had to install first).
-- **How long it took** and where you got stuck longest.
-- **The OAuth / first-run moments specifically** — the Linear MCP browser auth (Step 1) and the team-discovery prompt (Step 4) are the most likely friction points.
-
-**Where to send feedback:** DM Rich directly, or drop notes in our RevOps Slack channel. Raw and messy is fine — a screenshot of an error beats a polished writeup. Even "everything worked, no notes" is useful signal.
-
-**Quick log template (copy/paste into your feedback):**
-
-```
-Step 1 (Linear MCP + OAuth):  ✅ / ⚠️ / ❌  — notes:
-Step 2 (install CE skill repo): ✅ / ⚠️ / ❌  — notes:
-Step 3 (enable /linear-project): ✅ / ⚠️ / ❌  — notes:
-Step 4 (first run + team pick):  ✅ / ⚠️ / ❌  — notes:
-Total time:
-Biggest sticking point:
-```
-
-*This block is here only for the v1 UAT pass. Once Lee & Justin's feedback is folded in, delete everything between the UAT-SETUP-REVIEW markers before resharing.*
-
-<!-- END UAT-SETUP-REVIEW -->
-
 ## Setup (one-time)
 
 ### 1. Install the Linear MCP and complete OAuth

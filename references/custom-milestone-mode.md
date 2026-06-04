@@ -87,17 +87,17 @@ Both docs are deliberately short — they are born from a lightweight conversati
 
 ---
 
-## Worked example — Justin's Franchise Lead List
+## Worked example — Franchise Lead List
 
-Origin success criterion SC2. Justin arrives with pasted bullets:
+An owner arrives with pasted bullets:
 
 > Milestone 1: Franchisor
 > Milestone 2: Clay
 
-**Elicitation (paste-structured):** structure into the ordered list `[{name: "Franchisor"}, {name: "Clay"}]`, in Justin's order; confirm.
+**Elicitation (paste-structured):** structure into the ordered list `[{name: "Franchisor"}, {name: "Clay"}]`, in the owner's order; confirm.
 
 **Discovery floor (non-skippable, even though milestones are clear on arrival):** surface what's uncertain and the open decisions. Two embedded decisions emerge:
-1. **"Verify existing franchisees vs find net-new"** — brainstorm: verifying existing reuses known accounts but misses growth; net-new expands the list but is unqualified; a sequenced approach (verify first, then net-new) may be best. Offer these, let Justin choose.
+1. **"Verify existing franchisees vs find net-new"** — brainstorm: verifying existing reuses known accounts but misses growth; net-new expands the list but is unqualified; a sequenced approach (verify first, then net-new) may be best. Offer these, let the owner choose.
 2. **"How to match existing customers already in the DB"** — brainstorm concrete match strategies (brand/domain match, address normalization, fuzzy match with a human review queue) rather than leaving "how to match" open.
 
 **Docs generated:**
@@ -106,4 +106,4 @@ Origin success criterion SC2. Justin arrives with pasted bullets:
 
 **Push:** a project with two user-defined milestones (Franchisor, Clay) as pure execution phases — **no artifact attached to them, no synopsis link** — plus the Discovery and Plan docs as two single project-level Documents.
 
-This is the SC2 acceptance shape: pasted rough milestones → execution-phase milestones + a Discovery doc capturing the thinking + a Plan doc, with the open decisions brainstormed, not just listed.
+This is the target shape: pasted rough milestones → execution-phase milestones + a Discovery doc capturing the thinking + a Plan doc, with the open decisions brainstormed, not just listed.
