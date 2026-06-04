@@ -1,50 +1,29 @@
 # /linear-project
 
-Turn a completed Compound Engineering brainstorm into a fully-formed Linear project — the RevOps team's standard, repeatable way to run a build in Linear.
+Turn a Compound Engineering build — or an ad hoc ops project — into a fully-formed Linear project. The RevOps team's standard, repeatable way to run work in Linear.
+
+## Two modes
+
+On a fresh project the skill asks **one question first**: is this a **standard CE build** or a **custom-milestone ops project**?
+
+- **CE build (`mode: ce`)** — a product/feature build that follows the Compound Engineering workflow. Gets the fixed six-milestone spine (Brainstorm → Plan → Work → AI Review → Human Review → CE) and pushes your Brainstorm/Plan markdown into Linear. This is the original path, unchanged.
+- **Custom-milestone ops (`mode: custom`)** — ad hoc, manual ops work (list-building, vendor evals, data-matching trials) that doesn't fit the CE spine. You define your own milestones. Before the project is created, the skill runs a short **discovery** conversation — what you're solving, who it's for, and what's uncertain — so you think the problem through instead of jumping straight to executing. It brainstorms the open decisions with you, then pushes a plain-language **Discovery** doc and **Plan** doc into Linear.
+
+The mode is chosen **once, at create time**, and is fixed for the life of the project (see mode mis-pick recovery under Troubleshooting). Everything in "The workflow" below describes **CE build mode**; custom mode is covered in its own section.
 
 ## Why this exists
 
 1. **Easy Linear Project adoption** — every CE project gets the identical six-milestone spine, so status is legible at a glance across projects and to stakeholders who don't live in the terminal.
 2. **Higher-quality builds with fewer bugs** — the project structure walks you through the Compound Engineering workflow (Brainstorm → Plan → Work → AI Review → Human Review → CE) instead of improvising.
 3. **Less manual setup** — the skill auto-scaffolds the project, the six milestones, and pushes your Brainstorm/Plan markdown into Linear.
+4. **A forcing function for ops work** — custom mode won't let you create a project without first answering what you're solving and what's uncertain about it. Most ad hoc ops work skips that thinking; this makes it unskippable.
 
-**What it does NOT automate (honest scope for v1):** Work completeness % is owner-set by hand. AI Review captures human-run Claude + Codex reviews (the skill does not run them). Human Review is stakeholder UAT signoff. CE is fed manually post-launch. The skill removes the *setup* toil; the *judgment* steps stay human.
+**What it does NOT automate (honest scope for v1):** Work completeness % is owner-set by hand. AI Review captures human-run Claude + Codex reviews (the skill does not run them). Human Review is stakeholder UAT signoff. CE is fed manually post-launch. In custom mode, the user-defined milestones are pure execution-tracking — the skill creates them but does not score their progress. The skill removes the *setup* toil; the *judgment* steps stay human.
 
 ## Prerequisites
 
 - **Claude Code is already installed.** This README does not cover installing Claude Code itself.
 - A Linear account with access to the **RevOps** team (or whichever team will hold your CE projects).
-
-<!-- BEGIN UAT-SETUP-REVIEW — temporary v1 dogfood block. Remove this whole section before resharing the README more widely. -->
-
-## 📋 UAT setup review (v1 dogfood — Lee & Justin)
-
-**You two are the first people running this setup other than me.** The goal of this pass is not just to get you up and running — it's to catch every hiccup in *these instructions* so the next person who gets this README has a clean run. Treat anything that confuses you, breaks, or makes you guess as a bug in the doc, not a failure on your part.
-
-**As you go through "Setup (one-time)" below, please note:**
-
-- **Any step that was unclear** — wording you had to re-read, a term you didn't know, a choice you weren't sure how to make.
-- **Anything that errored or didn't match the doc** — exact command, exact error text, and what you expected vs. what happened.
-- **Anything missing** — a step you had to figure out yourself that isn't written down (e.g. a permission you had to request, a tool you had to install first).
-- **How long it took** and where you got stuck longest.
-- **The OAuth / first-run moments specifically** — the Linear MCP browser auth (Step 1) and the team-discovery prompt (Step 4) are the most likely friction points.
-
-**Where to send feedback:** DM Rich directly, or drop notes in our RevOps Slack channel. Raw and messy is fine — a screenshot of an error beats a polished writeup. Even "everything worked, no notes" is useful signal.
-
-**Quick log template (copy/paste into your feedback):**
-
-```
-Step 1 (Linear MCP + OAuth):  ✅ / ⚠️ / ❌  — notes:
-Step 2 (install CE skill repo): ✅ / ⚠️ / ❌  — notes:
-Step 3 (enable /linear-project): ✅ / ⚠️ / ❌  — notes:
-Step 4 (first run + team pick):  ✅ / ⚠️ / ❌  — notes:
-Total time:
-Biggest sticking point:
-```
-
-*This block is here only for the v1 UAT pass. Once Lee & Justin's feedback is folded in, delete everything between the UAT-SETUP-REVIEW markers before resharing.*
-
-<!-- END UAT-SETUP-REVIEW -->
 
 ## Setup (one-time)
 
@@ -56,16 +35,23 @@ claude mcp add --transport http linear-server https://mcp.linear.app/mcp
 
 The first time the MCP connects, a browser OAuth flow opens — authorize it. If you later see auth errors, re-run the command above and re-authenticate.
 
-### 2. Install the Compound Engineering skill repo
+### 2. Install the Compound Engineering plugin
 
-`/linear-project` ships alongside the Compound Engineering skills. Install/enable the CE plugin per its own setup, so the `ce-*` skills (`/ce-brainstorm`, `/ce-plan`, `/ce-work`, `/ce-code-review`, `/ce-compound`) are available.
+`/linear-project` depends on the `ce-*` skills (`/ce-brainstorm`, `/ce-plan`, `/ce-work`, `/ce-code-review`, `/ce-compound`). Install the Compound Engineering plugin from its marketplace inside Claude Code:
+
+```
+/plugin marketplace add EveryInc/compound-engineering-plugin
+/plugin install compound-engineering
+```
+
+Restart Claude Code so the `ce-*` skills load. (Source: [github.com/EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin).)
 
 ### 3. Enable `/linear-project`
 
-Copy the skill into your Claude Code skills directory:
+Clone this repo straight into your Claude Code skills directory:
 
 ```bash
-cp -R skills/linear-project ~/.claude/skills/
+git clone https://github.com/rdanghb/linear-project.git ~/.claude/skills/linear-project
 ```
 
 Restart Claude Code so it picks up the new skill (and the MCP loads at startup).
@@ -78,9 +64,11 @@ From inside a repo that has a CE brainstorm (`docs/brainstorms/*-requirements.md
 /linear-project
 ```
 
-On the **first run** the skill asks which Linear team should hold your CE projects (pick RevOps) and caches the choice in a repo-local `.linear-project.yaml`. It then creates the project, scaffolds the six milestones, and pushes your brainstorm. That's it — you're set up.
+On the **first run** the skill asks which Linear team should hold your projects (pick RevOps) and caches the choice in a repo-local `.linear-project.yaml`. On a fresh project it also asks the **project-kind question** (CE build vs custom-milestone ops). For a CE build it then creates the project, scaffolds the six milestones, and pushes your brainstorm. For custom mode it runs discovery first (see "Custom-milestone projects" below). That's it — you're set up.
 
 ## The workflow
+
+*(CE build mode. For ad hoc ops work, see "Custom-milestone projects" below.)*
 
 The Linear project mirrors the six Compound Engineering stages, in order. Each stage has a distinct "done" signal — see [`references/milestones.md`](references/milestones.md) for the canonical list.
 
@@ -114,23 +102,56 @@ If the work evolves *after* the project exists — new scope, a materially diffe
 
 This keeps Linear honest as the source of truth instead of letting a milestone quietly drift from git. (`--repush` is only for unchanged-in-shape re-snapshots and never triggers this prompt.)
 
+## Custom-milestone projects (ad hoc ops work)
+
+Pick **custom-milestone ops** at the project-kind question when the work is manual, ad hoc ops — building a lead list, evaluating a vendor, trialing a data-matching approach — not a product/feature build. There's no fixed spine; you define the milestones.
+
+**The forcing function.** Before the project is created, the skill runs a short discovery conversation. It's deliberately lighter than a full `/ce-brainstorm` — a handful of questions, not a PRD:
+
+1. **Problem** — what are you actually solving (the underlying need, not the task list)?
+2. **Beneficiary** — who is this for / who uses the result?
+3. **Uncertainty** — what's uncertain or risky about it?
+4. **Open decisions** — what decisions are still open inside this work?
+
+You **cannot** create the project without surfacing the uncertainty / open decisions (questions 3–4) — that's the non-skippable floor. Even if you arrive with your milestones already worked out, the skill holds until you've named what's uncertain. That's the whole point: ad hoc ops work tends to skip the thinking and jump straight to executing.
+
+**You bring the milestones, two ways:**
+
+- **Paste your phases** — e.g. "Milestone 1: Franchisor / Milestone 2: Clay". The skill structures them in your order and confirms, then still runs the discovery floor and brainstorms the open decisions embedded in them.
+- **Bring a fuzzy goal** — the skill interviews you to draw out the phases, in order, and what each produces.
+
+Either way the milestones are **yours** — no imposed CE review/CE stages, no AI Review.
+
+**For the open decisions, the skill is a thinking partner, not a transcriber.** It offers concrete options rather than just filing your uncertainty. (For "match existing customers already in the DB," it proposes domain match, brand-name normalization, fuzzy match with a review queue — instead of leaving "how to match" as an open TODO.)
+
+**What you get:**
+
+- A Linear project with your **user-defined milestones** as pure execution-tracking phases (no artifact attached, no progress scoring).
+- A plain-language **Discovery** Document — problem, beneficiary, uncertainties, and the open decisions *with* their brainstormed options.
+- A plain-language **Plan** Document — your ordered milestones and the approach for each phase.
+
+Both docs are written to local git markdown first (git is canonical), then pushed as single project-level Linear Documents. They live under their own filename globs (`docs/brainstorms/<slug>-discovery.md`, `docs/plans/<slug>-ops-plan.md`). The discovery glob is naturally distinct from CE's `*-requirements.md`; the ops-plan glob ends in `-plan.md`, so the CE plan locator explicitly excludes `*-ops-plan.md` to keep the two modes' plan artifacts from colliding in a mixed repo.
+
+`--status` and `--repush discovery` / `--repush plan` work in custom mode. The CE-only flags (`--push-brainstorm`, `--push-plan`) do not.
+
 ## Working across machines / teammates
 
 `.linear-project.yaml` is **local to your clone** (gitignored — it holds your team and project ids and is never committed to the shared skill). So a teammate on a fresh clone has no project id cached. To avoid duplicate projects:
 
 - **The skill adopts, it doesn't duplicate.** Before creating, it queries Linear for an existing project for this build (matched by a stable build key embedded in the project Brief, falling back to repo URL, then name). If it finds one, it shows you the project's owner/team and offers to **adopt** it — writing the existing ids into your local config — instead of creating a second project.
 - **Point a fresh clone at an existing project:** just run `/linear-project` from the clone. When the adoption prompt appears, confirm to adopt the existing project (`<your-project-name>`). The skill caches its ids locally and you're synced.
-- **Renames are safe.** Renaming the project in Linear does not defeat adoption — the build key, not the name, is the primary match.
+- **Renames are safe (normal case).** Renaming the project in Linear does not defeat adoption — the build key, not the name, is the primary match. The one edge: if Linear's `list_projects` ever stops returning project Briefs, the skill falls back to gathering rename-vulnerable name candidates first, so a renamed project *could* be missed in that fallback. In normal operation (Briefs returned) renames are fully safe.
 - **Known residual — simultaneous first runs can race.** Because the check-then-create is not atomic, two teammates running the skill against the same brainstorm *at the same time* before either has created the project can both create one. The skill detects this right after creating (it re-queries and warns), but cannot prevent it. **Recommendation: let one owner create the project first**, then teammates adopt. If a duplicate slips through, archive one project in Linear and point the survivors' configs at the keeper.
 
 (All examples here use placeholders like `<your-project-name>` and `https://github.com/<org>/<repo>` — substitute your own.)
 
-## Manual / custom projects
+## Manual / hand-built CE projects
 
-For a project too unusual for the standard scaffold, hand-build it in the Linear UI following [`references/native-template.md`](references/native-template.md). It encodes the same six milestones and a parity checklist, and a hand-built project is still compatible with the skill afterward.
+For a **CE build** too unusual for the standard scaffold, hand-build it in the Linear UI following [`references/native-template.md`](references/native-template.md). It encodes the same six milestones and a parity checklist, and a hand-built project is still compatible with the skill afterward. (This manual path is CE-build only — custom-milestone ops projects are skill-only; there's no manual parity template for them.)
 
 ## Troubleshooting
 
-- **"No brainstorm found"** — run `/ce-brainstorm` first; the skill creates a project only after a brainstorm exists.
+- **"No brainstorm found"** — run `/ce-brainstorm` first; the skill creates a CE-build project only after a brainstorm exists. (Custom-milestone projects don't need one — they run discovery inline.)
 - **Linear auth errors** — re-run the `claude mcp add` command in step 1 and re-authenticate, then retry.
 - **Wrong team cached** — edit `team_id`/`team_key` in `.linear-project.yaml`, or delete the file to re-trigger team discovery.
+- **Picked the wrong mode** — mode is chosen once at create time and can't be flipped on an existing project (CE and custom have different milestone structures). To switch: archive the Linear project, delete (or clear the project entry from) `.linear-project.yaml`, and re-run `/linear-project` to pick the other mode. The skill refuses to scaffold the wrong-mode structure onto a project whose Brief marks it as the other mode.

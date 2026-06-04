@@ -1,22 +1,22 @@
 ---
 name: linear-project
-description: Turn a completed Compound Engineering brainstorm into a fully-formed Linear project under the RevOps team — scaffolds the six CE workflow milestones (Brainstorm, Plan, Work, AI Review, Human Review, CE), populates the project page, and pushes each stage's artifact as two project-scoped Linear Documents — a plain-language summary (primary) plus the full markdown — with a linked milestone synopsis. Use when the user says "set up a Linear project", "push this to Linear", "create the Linear project for this", "scaffold the CE project", or invokes /linear-project. Self-contained — discovers and caches its own Linear team. Requires the `linear-server` HTTP MCP at https://mcp.linear.app/mcp.
+description: Turn a project into a fully-formed Linear project under the RevOps team, with two modes. CE-build mode takes a completed Compound Engineering brainstorm and scaffolds the six CE workflow milestones (Brainstorm, Plan, Work, AI Review, Human Review, CE), populating each artifact-bearing stage (Brainstorm, Plan) with two project-scoped Documents (plain-language summary + full markdown); the remaining stages (Work, AI Review, Human Review, CE) are tracked by hand. Custom-milestone mode is for ad hoc ops projects (list-building, vendor evals, data-matching) — it runs inline lightweight discovery (a forcing function), elicits user-defined milestones, and pushes project-level Discovery + Plan Documents while the user's milestones track execution. On a fresh project it asks which mode to use. Use when the user says "set up a Linear project", "push this to Linear", "create the Linear project for this", "scaffold the CE project", "stand up an ops project in Linear", or invokes /linear-project. Self-contained — discovers and caches its own Linear team. Requires the `linear-server` HTTP MCP at https://mcp.linear.app/mcp.
 ---
 
 # linear-project
 
-Create and maintain one Linear project that mirrors the Compound Engineering workflow, so a project's stage and progress are legible to teammates and stakeholders who don't live in the terminal. The skill scaffolds a fixed six-milestone spine, populates the project page from a CE brainstorm, and pushes each stage's artifact into Linear as two native Documents — a plain-language summary (primary, reader-facing) plus the full markdown it links to — with a milestone synopsis that points at the summary.
+Create and maintain one Linear project that mirrors the Compound Engineering workflow, so a project's stage and progress are legible to teammates and stakeholders who don't live in the terminal. The skill scaffolds a fixed six-milestone spine, populates the project page from a CE brainstorm, and pushes each **artifact-bearing** stage's artifact (Brainstorm and Plan — the other four stages carry no pushed artifact and are tracked by hand) into Linear as two native Documents — a plain-language summary (primary, reader-facing) plus the full markdown it links to — with a milestone synopsis that points at the summary.
 
 **Linear is the source of truth for project/milestone state. Git is canonical for artifact content.** A push is a visibility snapshot, not a live mirror — see "Post-create change classification" for how the skill handles work that evolves after creation.
 
 **Reconcile reads existence, never lifecycle.** Every mutating path first reads current Linear state and reconciles it against cached config (see "Reconcile state"). That read inspects **existence** — "does this project / milestone / Document id still resolve in Linear?" — and acts on it (this is how `--status` detects a Document deleted in the UI). It must **never** import Linear-owned **lifecycle/workflow state** (project status planned/started/done, milestone progress) as authoritative content input. Git + config remain authoritative for content; Linear owns lifecycle state. This delivery is one-directional: do not treat "one-directional delivery" as license to skip the existence read — existence reconciliation and lifecycle-state import are different things.
 
-**This skill is self-contained and has no Atlas coupling.** It discovers and caches its own team in a repo-local `.linear-project.yaml`. It never reads `.atlas-config.yaml` and never touches Atlas themes, commitments, stakeholders, or ledger records.
+**This skill is self-contained and has no Atlas coupling.** It discovers and caches its own team in two of its own files — a repo-local `.linear-project.yaml` and a user-global `~/.config/linear-project/defaults.yaml` (the team default, so the team question fires once per machine, not once per repo — see Step 1). It never reads `.atlas-config.yaml` and never touches Atlas themes, commitments, stakeholders, or ledger records.
 
 ## Invocation
 
-- `/linear-project` — smart default: inspect repo + config state and do the next right thing (discover team → create → push a new stage → report status).
-- `/linear-project --create` — force the create lifecycle (project page + six milestones + push Brainstorm).
+- `/linear-project` — smart default: inspect repo + config state and do the next right thing (discover team → create → push a new stage → report status). **On a fresh project it first asks the project-kind question** — a standard **CE build** (fixed six milestones) or a **custom-milestone ops project** (user-defined phases, inline discovery) — and routes accordingly. The CE path is unchanged; see Step 2 and `references/custom-milestone-mode.md`.
+- `/linear-project --create` — force the **CE** create lifecycle (project page + six milestones + push Brainstorm). This flag is CE-only and bypasses the project-kind question; custom-milestone projects are reached via bare `/linear-project` (answer "custom" at the mode question) or a config already set to `mode: custom`.
 - `/linear-project --push-brainstorm` — push the brainstorm artifact into the Brainstorm milestone.
 - `/linear-project --push-plan` — push the plan artifact into the Plan milestone.
 - `/linear-project --repush [stage]` — re-push a changed-but-same-shape artifact (e.g. a typo-fixed plan) over its existing snapshot. Scoped to re-snapshotting; does NOT trigger the post-create change classification prompt.
@@ -25,9 +25,12 @@ Create and maintain one Linear project that mirrors the Compound Engineering wor
 
 ## Config — `.linear-project.yaml`
 
-Repo-local, written on first run. Schema:
+Repo-local, written on first run. The config has **two shapes selected by the top-level `mode` field** — `ce` (the fixed six-milestone CE spine) and `custom` (user-defined ops milestones). **`mode` is absent in v1/v1.1 configs and an absent `mode` is treated as `ce`** (backward compatible — see below). The two shapes are disjoint: a `mode: ce` config uses the stage-keyed `milestones` map and two-Document `documents` block; a `mode: custom` config uses an ordered milestone list and single-Document `documents` slots. No run ever has to disambiguate a list-vs-map block — `mode` decides.
+
+### CE shape (`mode: ce` — the default / six-milestone spine)
 
 ```yaml
+mode: ce                         # absent ⇒ ce (v1/v1.1 backward compat)
 team_id: <uuid>                  # Linear team that holds the project
 team_key: <KEY>                  # cosmetic; team_id drives all API calls
 linear_project_id: <uuid|null>   # null until --create runs
@@ -51,13 +54,53 @@ last_run: <ISO8601|null>
 
 The per-stage **milestone ids and document ids are the authoritative match keys** for later pushes and updates. Each stage pushes **two Documents**: the **full markdown** (id = `documents.<stage>.id`) and a **plain-language summary** (id = `documents.<stage>.summary_id`). Title prefixes are only a fallback match, used when config has no id (e.g. a project hand-created via the native-template path): the summary fallback prefix is `{Stage} —` and the full-doc fallback prefix is `{Stage} (full) —`. These two prefixes are disjoint — `{Stage} (full) —` does not start with `{Stage} —` (the `(full)` segment intervenes), so a prefix match on `{Stage} —` resolves the summary unambiguously.
 
-**Schema is v1.1 and backward-compatible.** `content_hash` (per document), `summary_id` / `summary_pushed_at` (per document), and `previous_projects` (top-level) are new in v1.1. **Absent fields default to null/empty** — an existing v1 config with no `content_hash`, no `summary_id`, and no `previous_projects` keeps working unchanged; treat a missing `content_hash` as "never hashed", a missing `summary_id` as "summary never pushed", and a missing `previous_projects` as `[]`. `content_hash` powers change detection (Step 6) and same-shape skip (Step 5). `summary_id` tracks the plain-language summary Document so re-runs update it in place rather than duplicating it (Step 5). `previous_projects` is **write-mostly in v1.1**: it is populated by v2 create (Step 6) and dead-project recreate (Step 3/Errors) and read by nothing beyond preserving the prior mapping — it earns its keep as a non-destructive record of superseded projects, not as a feature. The single active `linear_project_id` + `milestones` + `documents` block remains the "current project" pointer.
+**Why two Documents per stage (CE).** Linear is the source of truth for *legibility* to teammates and stakeholders who don't live in the terminal — that is the skill's adoption goal. A wall of technical plan markdown pasted into a Linear Document is not legible to that audience. So each stage pushes a **plain-language summary Document as the primary, reader-facing artifact** and the **full markdown as a second Document** the summary links to for technical depth. The milestone synopsis points at the summary. `content_hash` stays on the **full** Document (the source of truth); the summary is **regenerated from the full artifact whenever the full Document changes** (Step 5/6), so it never drifts from the content it summarizes.
 
-**Why two Documents per stage.** Linear is the source of truth for *legibility* to teammates and stakeholders who don't live in the terminal — that is the skill's adoption goal. A wall of technical plan markdown pasted into a Linear Document is not legible to that audience. So each stage pushes a **plain-language summary Document as the primary, reader-facing artifact** and the **full markdown as a second Document** the summary links to for technical depth. The milestone synopsis points at the summary. `content_hash` stays on the **full** Document (the source of truth); the summary is **regenerated from the full artifact whenever the full Document changes** (Step 5/6), so it never drifts from the content it summarizes.
+### Custom shape (`mode: custom` — user-defined ops milestones)
+
+```yaml
+mode: custom                     # set at create time on the custom path
+team_id: <uuid>
+team_key: <KEY>
+linear_project_id: <uuid|null>
+linear_project_url: <url|null>
+milestones:                      # ORDERED LIST of user-defined phases (not the stage-keyed map)
+  - { name: <phase-name>, id: <milestone-id|null> }
+  - { name: <phase-name>, id: <milestone-id|null> }
+documents:                       # single project-level Document per slot (no summary split)
+  discovery: { id: <doc-id|null>, pushed_at: <ISO8601|null>, content_hash: <sha|null> }
+  plan:      { id: <doc-id|null>, pushed_at: <ISO8601|null>, content_hash: <sha|null> }
+previous_projects: []
+v2_of: <project-id|null>
+last_run: <ISO8601|null>
+```
+
+In custom mode the **ordered `milestones` list preserves the owner's phase order** (D3); each entry's `id` is the authoritative match key once created, `name` is the create/heal key before an id exists. The `documents` block has exactly two slots — `discovery` and `plan` — each a **single project-level Document** (no `summary_id`, no two-Document split, per D5). `content_hash` lives directly on each single Document and uses the **same normalization rule as the CE path** (see Step 6 — LF newlines, strip trailing whitespace, exclude frontmatter, SHA-256 over the body); it is not restated here.
+
+**Mode also lives in the Linear project Brief.** Because `.linear-project.yaml` is gitignored, a teammate on a fresh clone has no local `mode`. At create time the skill writes a `linear-project-mode: <mode>` marker into the project Brief alongside the existing `linear-project-key` build-key marker. The adoption path reads this marker so an adopted project re-establishes its mode **before** any scaffold or push runs. Config `mode` is the fast path; the Brief marker is the fresh-clone fallback.
+
+### Schema versioning and backward compatibility
+
+**Schema is v1.2 and backward-compatible.** `mode` is new in v1.2; `content_hash` (per document), `summary_id` / `summary_pushed_at` (per document), and `previous_projects` (top-level) are from v1.1. **Absent fields default to null/empty/ce:**
+- A missing `mode` is treated as `ce` — an existing v1/v1.1 config (including the current dogfood `.linear-project.yaml`) keeps working unchanged with no `mode` key.
+- A missing `content_hash` is "never hashed"; a missing `summary_id` is "summary never pushed" (CE only); a missing `previous_projects` is `[]`.
+
+`content_hash` powers change detection (Step 6) and same-shape skip (Step 5). `summary_id` (CE only) tracks the plain-language summary Document so re-runs update it in place rather than duplicating it (Step 5). `previous_projects` is **write-mostly**: it is populated by v2 create (Step 6) and dead-project recreate (Step 3/Errors) and read by nothing beyond preserving the prior mapping — it earns its keep as a non-destructive record of superseded projects, not as a feature. The single active `linear_project_id` + `milestones` + `documents` block remains the "current project" pointer in both shapes.
+
+## User-global team default — `~/.config/linear-project/defaults.yaml`
+
+The team is a **per-user constant**; `.linear-project.yaml` is **per-repo**. Without a global default, every new repo re-asks the team question. This file holds the team default so the question fires **once per machine**:
+
+```yaml
+team_id: <uuid>
+team_key: <KEY>
+```
+
+It is mode-agnostic and **only** holds these two keys — no project/milestone/document ids (those are inherently per-repo and live in `.linear-project.yaml`). Step 1 resolves the team in priority order: repo-local `team_id` (explicit per-repo override, always wins) → this global default (adopted into the repo-local config without asking) → discovery (prompt, then write **both** files). A stale/invalid global `team_id` re-prompts rather than failing loud. This is the skill's own config file — not Atlas config; see the self-contained note at the top.
 
 ## Steps
 
-**`--dry-run` suppresses every write (required at each call site, not just the summary).** Under `--dry-run`, no `save_project` / `save_milestone` / `save_document` call and no `.linear-project.yaml` write executes — including first-run team discovery (print `would: write team_id <id>` instead of writing). Wrap **each** mutation site with the `would:` prefix as it is reached, not only the Step 7 summary. Read calls (`list_teams`, `list_projects`, `get_project`) still run so the preview is accurate. Blocking prompts are simulated/skipped (state the default that would be used). The dry run reports what *would* change and changes nothing.
+**`--dry-run` suppresses every write (required at each call site, not just the summary).** Under `--dry-run`, no `save_project` / `save_milestone` / `save_document` call and no config write executes — including first-run team discovery, which writes neither the repo-local `.linear-project.yaml` nor the user-global `~/.config/linear-project/defaults.yaml` (print `would: write team_id <id>` for each instead). Wrap **each** mutation site with the `would:` prefix as it is reached, not only the Step 7 summary. Read calls (`list_teams`, `list_projects`, `get_project`) still run so the preview is accurate. Blocking prompts are simulated/skipped (state the default that would be used). The dry run reports what *would* change and changes nothing.
 
 ### Reconcile state (shared primitive)
 
@@ -77,29 +120,55 @@ Every mutating path begins by reconciling Linear reality against cached config. 
 
 Reconcile reads **existence** only and never imports Linear lifecycle/state as content input (see the "Reconcile reads existence, never lifecycle" principle above).
 
-### 1. First-run team discovery
+### 1. First-run team discovery (with user-global default)
 
-Read `.linear-project.yaml` in the repo root. If it is missing OR `team_id` is null:
+The team is a **per-user constant** (the same person almost always files every CE project under the same team), but the repo-local `.linear-project.yaml` is **per-repo** — so without a global default, every new repo re-asks the team question. To ask **once per machine** instead of once per repo, the skill keeps a user-global default file: **`~/.config/linear-project/defaults.yaml`** (this skill's OWN file — see the self-contained note below; it is not Atlas config). It holds only `team_id` + `team_key`.
 
-a. Call `list_teams`.
-b. Render a numbered list of teams to the user (`id`, `key`, `name`).
-c. Prompt: "Which team should hold this CE project?" (default to the RevOps team if present).
-d. Write `team_id` + `team_key` into `.linear-project.yaml`.
-e. Continue to the smart-default router (do not exit — discovery is not a terminal step).
+Resolution order — first hit wins:
 
-If `team_id` is **already set**, validate it against `list_teams` before using it (R11): if the cached `team_id` is absent from / inaccessible in the returned teams, fail loud per Errors ("wrong / inaccessible cached `team_id`") rather than calling other tools against an unknown team.
+a. **Repo-local config.** Read `.linear-project.yaml` in the repo root. If `team_id` is set, validate it against `list_teams` (R11): if it is absent from / inaccessible in the returned teams, fail loud per Errors ("wrong / inaccessible cached `team_id`"). Otherwise use it and continue to the router — **do not ask, do not read the global default** (the repo-local value is an explicit per-repo override and always wins).
+b. **User-global default.** If the repo-local `team_id` is missing/null, read `~/.config/linear-project/defaults.yaml`. If it has a `team_id`, validate it against `list_teams` the same way; on success, **adopt it into the repo-local `.linear-project.yaml`** (write `team_id` + `team_key`) and continue to the router **without asking**. If the global `team_id` fails validation, fall through to discovery (c) rather than failing loud — a stale global default should re-prompt, not block.
+c. **Discovery (only when neither config has a usable `team_id`).** Call `list_teams`; render a numbered list (`id`, `key`, `name`); prompt "Which team should hold this project?" (default to the RevOps team if present). This runs before the mode question, so it is mode-agnostic. On answer, write `team_id` + `team_key` to **both** the repo-local `.linear-project.yaml` **and** the user-global `~/.config/linear-project/defaults.yaml` (creating the directory if absent) — the global write is what stops every future repo from re-asking.
 
-Discovery uses only `list_teams` and this skill's own `.linear-project.yaml`. It reads no external config.
+Discovery is not a terminal step — after any branch resolves the team, continue to the smart-default router.
+
+Under `--dry-run`, neither the repo-local nor the global write executes (print `would: write team_id <id>` for each); validation reads still run.
+
+This skill is self-contained: `list_teams`, the repo-local `.linear-project.yaml`, and the user-global `~/.config/linear-project/defaults.yaml` are its **only** config sources. It reads no external config — in particular never `.atlas-config.yaml`.
 
 ### 2. Smart-default router (bare `/linear-project`)
+
+**Mode gate (fresh project — fires before any brainstorm check).** When config has **no `linear_project_id`** (a fresh project), the FIRST action is the project-kind question — asked *before* the repo is even scanned for a brainstorm, because custom mode legitimately has no brainstorm and the missing-brainstorm stop must never fire ahead of the mode choice. **Skip the question if `mode` is already set in config** (an interrupted prior run persisted the choice before creating the project — line below); reuse the persisted `mode` rather than re-asking. Otherwise fire the blocking question tool:
+
+> **"Standard CE build (fixed six milestones), or a custom-milestone ops project?"**
+> - **CE build** — a product/feature build that follows the fixed CE spine (Brainstorm → Plan → Work → AI Review → Human Review → CE). Sourced from a `/ce-brainstorm` artifact.
+> - **Custom-milestone ops project** — an ad hoc / manual ops project with user-defined phases (list-building, vendor eval, data-matching). Runs inline discovery; needs no prior brainstorm.
+
+Persist the answer to `mode` in config immediately (read-back rule); the `linear-project-mode: <mode>` Brief marker is written at create time (Step 3 for CE, Step C for custom). Then dispatch by mode:
+
+**`mode: ce` — fresh project (unchanged from v1.1):**
 
 | Config state | Brainstorm artifact in repo? | Action |
 |---|---|---|
 | No `linear_project_id` | No | Stop. Tell the owner to run `/ce-brainstorm` first (AE2). |
 | No `linear_project_id` | Yes | Run the create lifecycle (Step 3) → scaffold milestones (Step 4) → push Brainstorm (Step 5). |
-| Has `linear_project_id` | — | **Dead-id guard first** (Step 3 / Errors: if `get_project` on the cached id returns not-found/archived, fail loud — confirm-to-clear, never silent recreate). Then **re-run the Step 4 scaffold** (its idempotent guard self-heals a half-built spine); inspect state (Step 5); push any not-yet-pushed Brainstorm or Plan artifact (the only two artifact-bearing stages); report status (Step 7). |
 
-The "Has project" branch runs the Step 4 scaffold **every time**, not only on create. Step 4's read-then-create guard makes this safe (no duplicates), and it is what heals a project whose milestone loop died partway (e.g. an OAuth lapse after 3 of 6 milestones).
+The missing-brainstorm stop lives **inside the CE branch** — it must not fire before the mode question, because custom mode has no brainstorm.
+
+**`mode: custom` — fresh project:** skip the brainstorm check entirely and enter the custom-milestone path (Step C): inline discovery → milestone elicitation → write local docs → create project → push project-level Discovery + Plan Documents → create user-defined milestones.
+
+**Existing project (`Has linear_project_id` — both modes fork here too):** the dead-id guard is mode-agnostic and runs **first**; only then is `mode` read and the path chosen.
+
+| Step | Action |
+|---|---|
+| 1. Dead-id guard (any mode) | **Dead-id guard first** (Step 3 / Errors: if `get_project` on the cached id returns not-found/archived, fail loud — confirm-to-clear, never silent recreate). |
+| 2. Read `mode` | Read `mode` from config, or — on a fresh clone with no local config — from the `linear-project-mode` Brief marker of the adopted project (the dead-id guard's `get_project` already fetched the Brief). |
+| 3a. `mode: ce` | **Re-run the Step 4 scaffold** (its idempotent guard self-heals a half-built spine); inspect state (Step 5); push any not-yet-pushed Brainstorm or Plan artifact (the only two artifact-bearing stages); report status (Step 7). |
+| 3b. `mode: custom` | Run the **custom reconcile/heal (Step C)**: ordered-list milestone guard + single project-level Discovery/Plan doc push. **Explicitly bypass the Step 4 six-milestone scaffold and the Step 5 two-doc push.** Report status (Step 7, custom variant). |
+
+The CE "Has project" branch runs the Step 4 scaffold **every time**, not only on create. Step 4's read-then-create guard makes this safe (no duplicates), and it is what heals a project whose milestone loop died partway (e.g. an OAuth lapse after 3 of 6 milestones).
+
+**Mode guard (both directions — protects against a lost-config re-run).** The Step 4 six-milestone scaffold refuses to run against a project whose Brief marker says `mode: custom`; the custom milestone guard (Step C) refuses a `mode: ce` project. So a re-run that lost its local config (and reads mode from the Brief marker) can never CE-fy a custom project or impose custom phases on a CE project.
 
 Explicit flags (`--create`, `--push-*`, `--repush`, `--status`) override the router and run that path directly.
 
@@ -107,7 +176,7 @@ Explicit flags (`--create`, `--push-*`, `--repush`, `--status`) override the rou
 
 Runs once per project. Skip if `linear_project_id` is already set (unless `--create` is forced on an empty config).
 
-a. Locate the brainstorm artifact: glob `docs/brainstorms/*-requirements.md`. If none, stop with the "brainstorm first" message (AE2). If multiple, pick latest-by-date and confirm the choice with the owner before proceeding.
+a. **(CE mode only.)** Locate the brainstorm artifact: glob `docs/brainstorms/*-requirements.md`. If none, stop with the "brainstorm first" message (AE2). If multiple, pick latest-by-date and confirm the choice with the owner before proceeding. **When this lifecycle is reused by the custom path (Step C.4), step a is replaced** — custom mode has no brainstorm; it derives the page fields from the Discovery doc (`*-discovery.md`) instead. The brainstorm glob and the AE2 stop are CE-only and must not fire on the custom path.
 b. Derive the project page fields from the brainstorm:
    - **Name** = the brainstorm title.
    - **Short Description** (`summary`, ≤255 chars) = a one-line distillation of the Summary block.
@@ -115,7 +184,7 @@ b. Derive the project page fields from the brainstorm:
 c. Prompt the owner (blocking question tool) for:
    - **Priority** — 0=None, 1=Urgent, 2=High, 3=Medium, 4=Low.
    - **Start date** and **Target date** (YYYY-MM-DD).
-d. Read the git repo URL: `git remote get-url origin`. Fold it into the Brief as a markdown link (`[repo](<url>)`). **There is no project-link MCP tool** — the repo URL lives in the Brief, not a separate link resource (R4). If there is no `git remote`, warn and continue without the link. Also embed a **stable build-key marker** in the Brief — a machine-readable line `linear-project-key: <sha of (repo-remote-URL + brainstorm filename)>`. This key survives project renames and Brief prose edits and disambiguates multiple builds in one repo; it is the primary key the pre-create adoption query (step d.2) and any future adoption match on.
+d. Read the git repo URL: `git remote get-url origin`. Fold it into the Brief as a markdown link (`[repo](<url>)`). **There is no project-link MCP tool** — the repo URL lives in the Brief, not a separate link resource (R4). If there is no `git remote`, warn and continue without the link. Also embed a **stable build-key marker** in the Brief — a machine-readable line `linear-project-key: <sha of (repo-remote-URL + brainstorm filename)>`. This key survives project renames and Brief prose edits and disambiguates multiple builds in one repo; it is the primary key the pre-create adoption query (step d.2) and any future adoption match on. Embed the **mode marker** alongside it — a line `linear-project-mode: ce` — so a fresh clone with no local config can re-establish mode from the Brief before any scaffold/push (the read-mode fallback at Step 2, and the bidirectional mode guards at Step 4 / Step C.6, both depend on this marker existing). This is the CE-side counterpart to Step C.4's `linear-project-mode: custom` marker.
 
 d.1. **Pre-create adoption query (Reconcile state, Create row — required before any `save_project`):** query `list_projects` scoped to `team_id` and look for an already-existing project for this build, matching in priority order (Decision 3):
    1. **Build key (primary):** the `linear-project-key:` marker in the project Brief.
@@ -123,6 +192,8 @@ d.1. **Pre-create adoption query (Reconcile state, Create row — required befor
    3. **Brainstorm-derived name (tertiary):** name match, only when neither key nor URL is available.
 
    **`list_projects` field-shape fallback:** if `list_projects` does not return each project's Brief/description, the build-key and URL arms cannot be evaluated from the list call alone. In that case, match by **name first** to get a small candidate set, then call `get_project` on each name-near candidate to read its Brief and run the build-key / URL cross-check. Do not assume `list_projects` returns the Brief.
+
+   **Known limitation of the fallback (rename gap — scoped, not closed):** because this fallback gathers candidates by **name**, a project that was **renamed** in Linear would not enter the candidate set, so its Brief is never fetched and the build-key match never runs — meaning the "renames are safe" guarantee (README) holds only on the normal path where `list_projects` returns Briefs. This is an accepted edge: closing it would require fetching every team project's Brief on each create (N extra `get_project` calls), which is not worth it for a path that only triggers if the Linear MCP omits Briefs. If a duplicate is created this way, recover via the same archive-one-and-repoint flow as the concurrent-create residual.
 
 d.2. **Adopt-or-create decision:**
    - **Match found →** surface the matched project's **owner/lead + team** (from the query result) and prompt the owner to **adopt** it: write the existing project's id + url (and, via the Step 4 scaffold + Step 5 reconcile, its milestone/Document ids) into local config instead of creating. Adoption is the cross-machine dedup mechanism — config stays gitignored, so a teammate on a fresh clone adopts rather than duplicates.
@@ -134,7 +205,7 @@ e. Create the project (only when step d.2 resolves to "create"):
    save_project(
      name        = <Name>,
      summary     = <Short Description ≤255>,
-     description = <Brief + repo markdown link + linear-project-key marker>,
+     description = <Brief + repo markdown link + linear-project-key marker + linear-project-mode: ce marker>,
      priority    = <0-4>,
      startDate   = <start>,
      targetDate  = <target>,
@@ -154,6 +225,8 @@ h. **Authz boundary on adopted ids:** being able to *read* an adopted project do
 ### 4. Six-milestone scaffold (idempotent)
 
 Create the fixed CE spine, in order: **Brainstorm, Plan, Work, AI Review, Human Review, CE.** The canonical list, with each stage's done-signal, lives in `references/milestones.md` — read it as the single source of truth for names, order, and done-signal text.
+
+**Mode guard (D2 — required before scaffolding):** this scaffold is CE-only. If the project's `linear-project-mode` Brief marker says `custom` (or config `mode` is `custom`), **refuse to run** and fail loud — never impose the six-milestone spine on a custom ops project. This guards the lost-config fresh-clone case where mode is read from the Brief marker. (Symmetric with Step C.6's reverse-guard refusing a `mode: ce` project.)
 
 **Idempotent read-then-create guard** (required — `save_milestone` does NOT dedupe by name; a second create with the same name makes a second milestone):
 
@@ -175,32 +248,26 @@ The read-then-create guard — not the MCP — is what enforces the six-mileston
 
 **Push a stage artifact** (Brainstorm in the create lifecycle; Plan and others when their stage completes):
 
-a. Locate the stage's git markdown (Brainstorm → `docs/brainstorms/*-requirements.md`; Plan → `docs/plans/*-plan.md`; latest-by-date, confirm if ambiguous).
+a. Locate the stage's git markdown (Brainstorm → `docs/brainstorms/*-requirements.md`; Plan → `docs/plans/*-plan.md` **excluding `*-ops-plan.md`**; latest-by-date, confirm if ambiguous). The `*-ops-plan.md` exclusion is load-bearing: the bare `*-plan.md` glob would otherwise match a custom project's `<slug>-ops-plan.md` in a mixed repo and ingest an ops plan as a CE Plan artifact. The CE plan locator must filter out `*-ops-plan.md` so the two modes' plan artifacts stay disjoint.
 
 Each push writes **two Documents** — the **full markdown** (source of truth) and a **plain-language summary** (primary, reader-facing). Both are idempotent (update-by-id, never duplicate). The full Document is pushed first so the summary can link to it.
 
-**a.1 — Full Document.** Run the **idempotent push guard** (required — re-running a push must never create a duplicate Document; this mirrors the Step 4 milestone guard, applies to the explicit `--push-brainstorm` / `--push-plan` flags AND the bare-run push, not only the smart default). Before `save_document`, run **Reconcile state** (Push row — `get_project(includeResources)`):
-   - If `documents.<stage>.id` is set and still resolves in Linear → update-by-id (`save_document` **with** `id`), do not create.
-   - Else if a `{Stage} (full) —` Document exists in Linear but config has no id (out-of-band create, e.g. native-template path) → adopt its id into config, then update by id; do not create.
-   - Else (neither config nor Linear has a matching full Document) → create:
-   ```
-   save_document(project = <project-id>, title = "{Stage} (full) — {Project Name}", content = <git markdown>)
-   ```
-   Capture the returned full-doc id + `pushed_at` + normalized `content_hash` (Step 6, Decision 4) into config under `documents.<stage>` — only after verifying the write returned a non-null id and non-empty content (Step 3 read-back rule).
+**Single-Document push guard (shared primitive — both the CE two-Document push below AND the custom path's Step C call this).** For ONE target Document identified by a config **id-slot** and a **title prefix**, before `save_document` run **Reconcile state** (Push row — `get_project(includeResources)`):
+   - If the config id-slot is set and still resolves in Linear → update-by-id (`save_document` **with** `id`); do not create.
+   - Else if a Document matching the target title prefix exists in Linear but the config id-slot is empty (out-of-band create, e.g. native-template path) → adopt its id into the slot, then update by id; do not create.
+   - Else (neither config nor Linear has a match) → create with `save_document(project = <project-id>, title = <title>, content = <content>)`.
 
-**a.2 — Summary Document.** Generate a **plain-language summary** of the stage artifact — a "what we did and why, in simpler terms" recap for readers who don't live in the terminal (no implementation jargon, no file paths; a few short paragraphs or bullets). The skill (the agent at push time) generates this from the full artifact. End the summary with a link to the full Document from a.1 (e.g. `Full detail: [{Stage} (full) — {Project Name}](<full-doc-url>)`). Then run the same guard against the **summary** id/title:
-   - If `documents.<stage>.summary_id` is set and still resolves → update-by-id.
-   - Else if a `{Stage} —` Document (summary prefix; not `{Stage} (full) —`) exists in Linear but config has no `summary_id` → adopt its id, then update by id.
-   - Else → create:
-   ```
-   save_document(project = <project-id>, title = "{Stage} — {Project Name}", content = <plain-language summary + link to full doc>)
-   ```
-   Capture the returned summary-doc id + `summary_pushed_at` into config under `documents.<stage>` (read-back rule). The summary has **no** separate `content_hash` — it is derived from the full Document, whose hash governs regeneration (Step 6).
+   Capture the returned id (plus `pushed_at`, plus a normalized `content_hash` for slots that carry one) into config — **only after** the read-back rule passes (non-null id, non-empty content; Step 3). Re-running must **never** create a duplicate — this mirrors the Step 4 milestone guard, and applies to the explicit `--push-*` / `--repush` flags AND the bare-run push, not only the smart default. This guard is genuinely mode-agnostic: the CE path invokes it twice per stage (full, then summary) and adds a.2 + b on top; the custom path invokes it once per slot and adds neither.
 
-b. **Milestone synopsis points at the summary, not the full Document.** Update the stage milestone (by its config-stored id) with a short synopsis + a link to the **summary** Document + the canonical git path (the summary itself links onward to the full Document):
+**a.1 — Full Document.** Invoke the single-Document push guard with **id-slot** `documents.<stage>.id` and **title** `{Stage} (full) — {Project Name}`, content = the stage's git markdown. Record id + `pushed_at` + normalized `content_hash` (Step 6, Decision 4) under `documents.<stage>`.
+
+**a.2 — Summary Document.** Generate a **plain-language summary** of the stage artifact — a "what we did and why, in simpler terms" recap for readers who don't live in the terminal (no implementation jargon, no file paths; a few short paragraphs or bullets). The skill (the agent at push time) generates this from the full artifact. End the summary with a link to the full Document from a.1 (e.g. `Full detail: [{Stage} (full) — {Project Name}](<full-doc-url>)`). Then invoke the same single-Document push guard with **id-slot** `documents.<stage>.summary_id` and **title** `{Stage} — {Project Name}` (the summary prefix; not `{Stage} (full) —`), content = the summary. Record the returned id + `summary_pushed_at`. The summary has **no** separate `content_hash` — it is derived from the full Document, whose hash governs regeneration (Step 6).
+
+b. **Milestone synopsis points at the summary, not the full Document — and preserves the done-signal.** `save_milestone(description=…)` overwrites the **entire** description field, so the push must **not** replace the scaffold's done-signal stub with synopsis-only (that would erase the per-stage "done means…" completion semantics from `references/milestones.md`). Re-compose the full description: **keep the stage's canonical done-signal stub** (the same string the Step 4 scaffold seeded — Brainstorm/Plan are artifact milestones, so their done-signal is "artifact pushed as a Document," which the push now satisfies), then **append** a short synopsis + a link to the **summary** Document + the canonical git path (the summary itself links onward to the full Document):
    ```
-   save_milestone(id = <milestones.<stage>>, description = <short synopsis + summary-Document link + git path>)
+   save_milestone(id = <milestones.<stage>>, description = <done-signal stub> + <short synopsis + summary-Document link + git path>)
    ```
+   The done-signal stays first so the milestone remains self-documenting about what "done" means; the synopsis + links sit below it as evidence the bar is met.
 
 **State inspection** (drives `--status` and the smart default):
 
@@ -208,21 +275,36 @@ b. **Milestone synopsis points at the summary, not the full Document.** Update t
 - `get_project(includeResources: true)` is the Linear-side cross-check (returns documents, links, attachments).
 - Title prefixes are a fallback match only when config has no id: `{Stage} (full) —` for the full Document, `{Stage} —` for the summary.
 
-**`--status` is strictly read-only and drift-aware (required):** it MUST run **Reconcile state** (`--status` row — `get_project(includeMilestones, includeResources)`) and report each stage's state **against live Linear**, not solely from cached `pushed_at`. It flags divergence read-only and **writes nothing** — no recreate, no adopt, no config write. It checks **both** the full Document (`documents.<stage>.id`) and the summary (`summary_id`) against live Linear; a stage missing either is divergent. Example divergence line: `Plan — summary present, but full Document MISSING in Linear (deleted in UI). Run /linear-project to heal.` Healing happens only on a mutating run, never under `--status`.
+**`--status` is strictly read-only and drift-aware (required):** it MUST run **Reconcile state** (`--status` row — `get_project(includeMilestones, includeResources)`) and report state **against live Linear**, not solely from cached `pushed_at`. It flags divergence read-only and **writes nothing** — no recreate, no adopt, no config write. Healing happens only on a mutating run, never under `--status`.
+
+- **`mode: ce`** — report each of the six stages; check **both** the full Document (`documents.<stage>.id`) and the summary (`summary_id`) against live Linear; a stage missing either is divergent. Example divergence line: `Plan — summary present, but full Document MISSING in Linear (deleted in UI). Run /linear-project to heal.`
+- **`mode: custom`** — report the **user-defined milestones** (from the ordered `milestones` list) and the **Discovery / Plan single Documents** (`documents.discovery.id` / `documents.plan.id`) against live Linear. There is no summary to check (single Document per slot). A milestone in config but missing in Linear, or a Document id that no longer resolves, is divergent. Example: `Discovery — cached as pushed but MISSING in Linear (deleted in UI). Run /linear-project to heal.`
 
 **Config ↔ Linear divergence reconciliation** (Linear is authoritative for existence; applies on a **mutating run**, never under `--status`):
 
 - Config has a full-doc id (`documents.<stage>.id`) or `summary_id` but it's **missing in Linear** (deleted) → recreate that Document, re-cache the new id. The summary recreate regenerates from the full artifact and re-links to the full Document.
 - A `{Stage} (full) —` or `{Stage} —` Document exists in Linear but is **not in config** (created out-of-band, e.g. native-template path) → adopt its id into the matching slot (`id` or `summary_id`) (heal; do not duplicate).
 
-**`--repush [stage]`:** first **validate `[stage]`** against `{brainstorm, plan}` — reject any other value ("`<stage>` is not a pushable stage; valid: brainstorm, plan"). Then guard on prior push: if `documents.<stage>.id` is null (never pushed), **refuse** with "nothing to re-push for `<stage>` — run `--push-<stage>` first". Otherwise re-push **both Documents**: update the full Document by its config-stored `id` (`save_document` with `id`) to the latest git content and **re-record the normalized `content_hash`** (Step 6); then **regenerate the summary** from the updated full artifact and update it by `summary_id`. If either update-by-id returns not-found (the Document was deleted), fall back to recreate + re-cache the new id for that slot. Without `--repush`, leave an existing snapshot untouched. `--repush` is for re-snapshotting an artifact whose *shape* hasn't changed (typo fix, small edit) — not for evolving the project (see next step); it re-snapshots without firing the classification prompt.
+**`--repush [stage]` (mode-aware validation — D7):** first **validate `[stage]` against the project's actual `mode`**:
+   - **`mode: ce`** → valid values `{brainstorm, plan}`.
+   - **`mode: custom`** → valid values `{discovery, plan}`.
+   - Reject a value that is not valid for the project's mode with a **mode-aware hint**: e.g. `discovery is not a pushable stage for a CE project; valid: brainstorm, plan` / `brainstorm is not a pushable stage for a custom project; valid: discovery, plan`. (Note `plan` is valid in both modes but resolves to different Documents — the CE two-Document plan vs the custom single Plan Document.)
+
+   Then guard on prior push: if the stage's `documents.<stage>.id` is null (never pushed), **refuse** with "nothing to re-push for `<stage>` — push it first". Otherwise re-push:
+   - **`mode: ce`** → re-push **both Documents**: update the full Document by its config-stored `id` (`save_document` with `id`) to the latest git content and **re-record the normalized `content_hash`** (Step 6); then **regenerate the summary** from the updated full artifact and update it by `summary_id`.
+   - **`mode: custom`** → re-push the **single** Document for that slot via the single-Document push guard (update-by-id to the latest local `*-discovery.md` / `*-ops-plan.md` content, re-record the normalized `content_hash`). No summary to regenerate.
+
+   In either mode, if update-by-id returns not-found (the Document was deleted), fall back to recreate + re-cache the new id for that slot. Without `--repush`, leave an existing snapshot untouched. `--repush` is for re-snapshotting an artifact whose *shape* hasn't changed (typo fix, small edit) — not for evolving the project; it re-snapshots without firing the classification prompt.
+
+   The stage-named **`--push-brainstorm` / `--push-plan`** flags are **CE-only**. Invoked against a `mode: custom` project, they fail loud with the mode-aware hint (custom mode re-pushes by re-running the bare path or `--repush {discovery, plan}`).
 
 ### 6. Post-create change classification
 
 **Content-hash change detection (Decision 4 — the trigger).** The hash lives on the **full** Document (`documents.<stage>.content_hash`) — it is the source of truth; the summary has no independent hash and is **regenerated from the full artifact every time the full Document is (re-)pushed**, so it never drifts from what it summarizes. Every push records a normalized `content_hash` of the artifact in config. On a **bare run over an already-pushed stage**, compute the git artifact's normalized hash and compare it to the cached hash:
 
+- **Cached hash is null / absent (never hashed — a v1/v1.1 config, including the current dogfood `.linear-project.yaml`) →** there is **no baseline to compare against**, so this is **not** a detected change. **Silently backfill** the computed hash into `documents.<stage>.content_hash` (subject to the read-back rule) and treat the stage as current — **do not re-push, do not fire the classification prompt.** This is the load-bearing backward-compat branch: without it, `null ≠ <any hash>` would wrongly route every v1.1 stage to the heavyweight post-hoc-vs-v2 prompt on the very first bare run. The null hash means "unknown baseline," not "changed shape." Only two **non-null** hashes that differ constitute a detected change.
 - **Equal hash →** already current; no-op (do not re-push, do not prompt).
-- **Differing hash →** the pushed artifact has changed; do **not** silently no-op and do **not** blindly overwrite. Surface the change and route to the classification prompt below. (This is the conscious, minimal extension that makes drift *visible* via a prompt — it deliberately does not *auto-sync*, which stays out of scope.)
+- **Differing hash (both non-null) →** the pushed artifact has changed; do **not** silently no-op and do **not** blindly overwrite. Surface the change and route to the classification prompt below. (This is the conscious, minimal extension that makes drift *visible* via a prompt — it deliberately does not *auto-sync*, which stays out of scope.)
 
 **Normalization rule (load-bearing, not an execution detail).** Hash a **normalized** form so cosmetic churn never fires the heavyweight prompt: line endings → LF, strip trailing whitespace, **exclude YAML frontmatter** from the hashed body, then SHA-256 over the normalized body. Without normalization, a CRLF↔LF difference or an editor reformatting frontmatter would flip the hash with no semantic change and train the owner to dismiss the prompt. (The exact algorithm beyond "SHA-256 over the normalized body" is an execution detail; the normalization rule itself is not.)
 
@@ -238,9 +320,42 @@ When the work has **changed in shape** (not just a typo — new scope, materiall
 
 Rationale: a milestone silently diverging from git undercuts the "Linear as source of truth" adoption goal. Forcing an explicit post-hoc-vs-v2 call keeps Linear legible. `--repush` never triggers this prompt — it is scoped to unchanged-in-shape re-snapshots (it re-snapshots and re-records the hash without classification).
 
+**Custom mode (`mode: custom`) uses the hash trigger but NOT the post-hoc-vs-v2 classification prompt.** The post-hoc-milestone and v2-project concepts are CE-spine constructs that do not map to ops projects. On a bare custom re-run where a Discovery/Plan Document's normalized hash differs, the change-detection path simply **re-snapshots the changed Document in place** (update-by-id via the single-Document push guard, re-record the hash) — equal hash is still a no-op. Milestones are reconciled by the Step C ordered-list guard. A materially different ops project is handled by the documented mode-mis-pick / fresh-project recovery (archive in Linear, clear config, re-run), not a v2 fork.
+
+### C. Custom-milestone path (`mode: custom`)
+
+The parallel branch for ad hoc ops projects (Step 2 routes here when `mode: custom`). It reuses the mode-agnostic primitives **by reference** — Reconcile state (Create / Push / Scaffold rows), first-run team discovery (Step 1), the read-back rule (Step 3), the retry/error policy (Errors), and `--dry-run` write-suppression — and adds only the discovery → elicitation → local-doc-write sequence, the single-Document pushes, and the ordered-list milestone guard. **It never runs the Step 4 six-milestone scaffold or the Step 5 a.2/b two-Document push.** The conversational substance (discovery core, floor/ceiling, elicitation heuristics, solution brainstorming, doc shape) lives in `references/custom-milestone-mode.md` — read it before running this path.
+
+**C.1 — Inline discovery (the forcing function, floor-gated).** Run the discovery core from `references/custom-milestone-mode.md`: one question at a time, at most the four-question ceiling (problem, beneficiary, uncertainty, open decisions). The **uncertainty / open-decision floor is non-skippable** — even when the owner pasted milestones, the project is NOT created until the floor is satisfied. Brainstorm creative options for each embedded open decision (be a thinking partner, not a transcriber).
+
+**C.2 — Milestone elicitation (adaptive).** Detect what the owner brought (see the reference): **paste-structured** → structure the bullets into the ordered `milestones` list in the owner's order, confirm; **fuzzy goal** → interview to derive the phases, then confirm the ordered list. Either way the milestones are the owner's — no fixed spine, no imposed CE review/CE stages.
+
+**C.3 — Write local docs (git is canonical).** Generate the plain-language Discovery and Plan docs from the conversation (shapes per the reference) and **write them to local git markdown first**, using these globs: Discovery → `docs/brainstorms/<slug>-discovery.md`, Plan → `docs/plans/<slug>-ops-plan.md` (`<slug>` = the project name, kebab-cased). Discovery is disjoint from CE's `*-requirements.md` by suffix. Plan is NOT disjoint by suffix alone — `<slug>-ops-plan.md` matches the bare `*-plan.md` CE glob — so the disjointness is enforced on the **CE side**: the Step 5 CE plan locator explicitly excludes `*-ops-plan.md` (Step 5 a). A mixed repo never cross-matches as long as that exclusion holds. Re-runs detect content change via the same normalized `content_hash` (Step 6 normalization rule).
+
+**C.4 — Create the project.** Reuse Step 3's create lifecycle **by reference** — same page-population field derivation and the same pre-create adoption query (Reconcile Create row, build-key / repo-URL / name match, adopt-or-create decision, concurrent-create detection, read-back rule). Differences for custom:
+   - **Name / Short Description / Brief** are derived from the **Discovery doc** (problem + beneficiary prose), not a brainstorm.
+   - Prompt the owner for **priority + start/target dates** (same as CE).
+   - Fold in the repo URL markdown link + the `linear-project-key` build-key marker (same as Step 3 d) **and** the `linear-project-mode: custom` marker in the Brief (D2 — this is what lets a fresh clone re-establish mode before any scaffold/push).
+   - **Adoption-query scope:** carry only the page-population fields and the build-key / repo-URL dedup match. Do **not** carry any CE-spine-specific prompts (e.g. stage readiness) into the custom path.
+
+**C.5 — Push Discovery + Plan as single project-level Documents.** For each of the two slots, invoke the **single-Document push guard** (the shared primitive in Step 5) exactly once:
+   - Discovery → id-slot `documents.discovery.id`, title `Discovery — {Project Name}`, content = the local `*-discovery.md` markdown.
+   - Plan → id-slot `documents.plan.id`, title `Plan — {Project Name}`, content = the local `*-ops-plan.md` markdown.
+
+   Record id + `pushed_at` + normalized `content_hash` per slot (read-back rule). **Do NOT invoke Step 5 a.2 (summary generation) or Step 5 b (milestone synopsis link)** — custom docs are born legible (single Document each, D5) and the user-defined milestones carry no artifact (R10).
+
+**C.6 — Create the user-defined milestones (execution-only).** Create the ordered `milestones` list as plain execution phases using an **idempotent read-then-create guard analogous to Step 4**, but iterating the owner's ordered list instead of the fixed spine:
+   - **Mode reverse-guard (D2):** before creating, confirm the project's Brief marker is NOT `linear-project-mode: ce`. If it is, fail loud (a CE project must not receive custom phases) — symmetric with the Step 4 scaffold refusing a `mode: custom` project.
+   - Read existing milestones: `get_project(includeMilestones: true)`. For each entry in the ordered list, in order: create it only if a milestone with that `name` is absent; leave existing ones untouched. `save_milestone(project = <project-id>, name = <phase name>, description = "<short phase description>")` — **no done-signal stub, no artifact, no synopsis link** (these are execution-tracking phases, not CE stages).
+   - **Incremental writeback:** capture each returned milestone id into the ordered list entry's `id` immediately after each successful `save_milestone` (parity with Step 4 — an interruption never orphans a created milestone). Continue-on-error and transient-vs-terminal classification are the same as Step 4 / Errors.
+
+The read-then-create guard heals a partially-created list (creates only the milestones absent by name, in the owner's order) exactly as Step 4 self-heals the CE spine. Re-running the custom path duplicates neither milestones nor Documents.
+
 ### 7. Summary output
 
-Print to the user:
+Print to the user. **The template branches on `mode`** — CE renders the fixed six-stage block; custom renders the user-defined milestones + the two project-level Documents.
+
+**`mode: ce`:**
 
 ```
 Linear project — {YYYY-MM-DD HH:MM}
@@ -258,7 +373,23 @@ Linear project — {YYYY-MM-DD HH:MM}
 Config: .linear-project.yaml ({created | updated})
 ```
 
-Under `--status` (and whenever a run has performed the Reconcile read), the Brainstorm/Plan status lines derive from the **live Linear read**, not solely from cached `pushed_at` — a stage whose full Document or summary is cached as pushed but missing in Linear renders as a divergence line (e.g. `pushed <date> — full Document MISSING in Linear, run to heal`), not a bare `pushed`. A healthy stage shows both the summary and full Document present.
+**`mode: custom`:**
+
+```
+Linear project (custom) — {YYYY-MM-DD HH:MM}
+  Project:        {name} → {url}
+  Milestones:     {N} present {(created M new) if any}
+    {for each user-defined phase, in order}: {phase name}
+  Documents:
+    Discovery     {pushed <date> | empty}
+    Plan          {pushed <date> | empty}
+
+Config: .linear-project.yaml ({created | updated})
+```
+
+The custom summary lists the owner's milestones in order and the two single Documents; it shows **no per-milestone progress hint** (these are pure execution-tracking phases — the owner manages progress directly in Linear) and **no CE review/CE stages**.
+
+Under `--status` (and whenever a run has performed the Reconcile read), status lines derive from the **live Linear read**, not solely from cached `pushed_at` — a Document cached as pushed but missing in Linear renders as a divergence line (e.g. CE `pushed <date> — full Document MISSING in Linear, run to heal`; custom `Discovery — pushed <date>, MISSING in Linear, run to heal`), not a bare `pushed`. A healthy CE stage shows both the summary and full Document present; a healthy custom slot shows its single Document present.
 
 In `--dry-run`, prefix every write line with `would:` and write nothing.
 
@@ -275,13 +406,15 @@ In `--dry-run`, prefix every write line with `would:` and write nothing.
 - **403 (forbidden / no write access)** → fail loud with a permissions message ("the Linear token lacks write access to this project — check team membership / project access"). This is *not* a re-auth case (re-auth won't help) and is a realistic outcome of adopting a project (Step 3 h). **Do not retry, do not re-auth-prompt.**
 - **Other 4xx** → fail loud; never retry.
 - **Linear MCP unreachable at startup** → restart Claude Code (the MCP loads at startup) and re-authenticate if prompted.
-- **Wrong / inaccessible cached `team_id`** → after reading a cached `team_id`, cross-check it against `list_teams`; if it is absent or inaccessible, fail loud ("cached team_id is not in your accessible teams — fix `team_id` in `.linear-project.yaml` or delete the file to re-run discovery"). Do not proceed against an unknown team.
-- **No brainstorm artifact found on create** → stop with: "No brainstorm found. Run `/ce-brainstorm` first, then re-run /linear-project." (AE2)
+- **Wrong / inaccessible cached `team_id`** → after reading a cached `team_id`, cross-check it against `list_teams`. **Repo-local** (`.linear-project.yaml`): if it is absent or inaccessible, fail loud ("cached team_id is not in your accessible teams — fix `team_id` in `.linear-project.yaml` or delete the file to re-run discovery"); do not proceed against an unknown team. **User-global** (`~/.config/linear-project/defaults.yaml`): a stale/invalid `team_id` does **not** fail loud — it falls through to discovery (Step 1c re-prompts and overwrites the bad global default).
+- **No brainstorm artifact found on create (CE mode only)** → stop with: "No brainstorm found. Run `/ce-brainstorm` first, then re-run /linear-project." (AE2) This stop is CE-only; custom mode has no brainstorm and never reaches it (the Step 2 mode gate fires first).
 - **`save_project` fails on create** → do not write config; surface the error; do not create milestones.
 - **Per-stage API error during push** → preserve config (do not corrupt it), continue with other stages, surface the failed stage in the summary.
 - **Cached project not found / archived** (`get_project` on `linear_project_id` returns not-found/archived) → fail loud; offer confirm-to-clear (Step 3 dead-project recovery). On confirm, archive the dead id to `previous_projects` and recreate. Never silently recreate from a dead id.
-- **403 on an adopted project id** (`save_*` returns forbidden) → fail loud as a permissions error: "the Linear token lacks write access to this project — check team membership / project access." This is distinct from a 401 re-auth; do not re-auth-prompt and do not retry.
 - **`.linear-project.yaml` malformed** → fail loud with the file path; do not silently recreate it.
+- **Custom path — discovery floor unsatisfied** → do **not** create the project. The uncertainty / open-decision floor (Step C.1, `references/custom-milestone-mode.md`) is non-skippable; if the owner has not surfaced what's uncertain, hold and ask, even when milestones were pasted. A custom project is never produced from elicitation alone.
+- **Cross-mode stage flag** (`--repush <stage>` or `--push-brainstorm`/`--push-plan` whose stage is not valid for the project's `mode`) → fail loud with the **mode-aware hint** (e.g. "`brainstorm` is not a pushable stage for a custom project; valid: discovery, plan"). Stage-named `--push-*` flags are CE-only. Do not silently no-op or guess.
+- **Mode mis-pick** (the project-kind question is a one-shot gate; CE and custom schemas are disjoint, so there is no in-skill conversion) → point at the documented recovery path: archive the Linear project, clear `linear_project_id`/`mode` from `.linear-project.yaml`, and re-run to pick the other mode. The skill does not convert a project between modes in v1.
 
 ## MCP target
 
