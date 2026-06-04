@@ -11,7 +11,7 @@ Create and maintain one Linear project that mirrors the Compound Engineering wor
 
 **Reconcile reads existence, never lifecycle.** Every mutating path first reads current Linear state and reconciles it against cached config (see "Reconcile state"). That read inspects **existence** — "does this project / milestone / Document id still resolve in Linear?" — and acts on it (this is how `--status` detects a Document deleted in the UI). It must **never** import Linear-owned **lifecycle/workflow state** (project status planned/started/done, milestone progress) as authoritative content input. Git + config remain authoritative for content; Linear owns lifecycle state. This delivery is one-directional: do not treat "one-directional delivery" as license to skip the existence read — existence reconciliation and lifecycle-state import are different things.
 
-**This skill is self-contained and has no Atlas coupling.** It discovers and caches its own team in a repo-local `.linear-project.yaml`. It never reads `.atlas-config.yaml` and never touches Atlas themes, commitments, stakeholders, or ledger records.
+**This skill is self-contained and has no Atlas coupling.** It discovers and caches its own team in two of its own files — a repo-local `.linear-project.yaml` and a user-global `~/.config/linear-project/defaults.yaml` (the team default, so the team question fires once per machine, not once per repo — see Step 1). It never reads `.atlas-config.yaml` and never touches Atlas themes, commitments, stakeholders, or ledger records.
 
 ## Invocation
 
@@ -87,9 +87,20 @@ In custom mode the **ordered `milestones` list preserves the owner's phase order
 
 `content_hash` powers change detection (Step 6) and same-shape skip (Step 5). `summary_id` (CE only) tracks the plain-language summary Document so re-runs update it in place rather than duplicating it (Step 5). `previous_projects` is **write-mostly**: it is populated by v2 create (Step 6) and dead-project recreate (Step 3/Errors) and read by nothing beyond preserving the prior mapping — it earns its keep as a non-destructive record of superseded projects, not as a feature. The single active `linear_project_id` + `milestones` + `documents` block remains the "current project" pointer in both shapes.
 
+## User-global team default — `~/.config/linear-project/defaults.yaml`
+
+The team is a **per-user constant**; `.linear-project.yaml` is **per-repo**. Without a global default, every new repo re-asks the team question. This file holds the team default so the question fires **once per machine**:
+
+```yaml
+team_id: <uuid>
+team_key: <KEY>
+```
+
+It is mode-agnostic and **only** holds these two keys — no project/milestone/document ids (those are inherently per-repo and live in `.linear-project.yaml`). Step 1 resolves the team in priority order: repo-local `team_id` (explicit per-repo override, always wins) → this global default (adopted into the repo-local config without asking) → discovery (prompt, then write **both** files). A stale/invalid global `team_id` re-prompts rather than failing loud. This is the skill's own config file — not Atlas config; see the self-contained note at the top.
+
 ## Steps
 
-**`--dry-run` suppresses every write (required at each call site, not just the summary).** Under `--dry-run`, no `save_project` / `save_milestone` / `save_document` call and no `.linear-project.yaml` write executes — including first-run team discovery (print `would: write team_id <id>` instead of writing). Wrap **each** mutation site with the `would:` prefix as it is reached, not only the Step 7 summary. Read calls (`list_teams`, `list_projects`, `get_project`) still run so the preview is accurate. Blocking prompts are simulated/skipped (state the default that would be used). The dry run reports what *would* change and changes nothing.
+**`--dry-run` suppresses every write (required at each call site, not just the summary).** Under `--dry-run`, no `save_project` / `save_milestone` / `save_document` call and no config write executes — including first-run team discovery, which writes neither the repo-local `.linear-project.yaml` nor the user-global `~/.config/linear-project/defaults.yaml` (print `would: write team_id <id>` for each instead). Wrap **each** mutation site with the `would:` prefix as it is reached, not only the Step 7 summary. Read calls (`list_teams`, `list_projects`, `get_project`) still run so the preview is accurate. Blocking prompts are simulated/skipped (state the default that would be used). The dry run reports what *would* change and changes nothing.
 
 ### Reconcile state (shared primitive)
 
@@ -109,19 +120,21 @@ Every mutating path begins by reconciling Linear reality against cached config. 
 
 Reconcile reads **existence** only and never imports Linear lifecycle/state as content input (see the "Reconcile reads existence, never lifecycle" principle above).
 
-### 1. First-run team discovery
+### 1. First-run team discovery (with user-global default)
 
-Read `.linear-project.yaml` in the repo root. If it is missing OR `team_id` is null:
+The team is a **per-user constant** (the same person almost always files every CE project under the same team), but the repo-local `.linear-project.yaml` is **per-repo** — so without a global default, every new repo re-asks the team question. To ask **once per machine** instead of once per repo, the skill keeps a user-global default file: **`~/.config/linear-project/defaults.yaml`** (this skill's OWN file — see the self-contained note below; it is not Atlas config). It holds only `team_id` + `team_key`.
 
-a. Call `list_teams`.
-b. Render a numbered list of teams to the user (`id`, `key`, `name`).
-c. Prompt: "Which team should hold this project?" (default to the RevOps team if present). Team discovery runs before the mode question, so it is mode-agnostic.
-d. Write `team_id` + `team_key` into `.linear-project.yaml`.
-e. Continue to the smart-default router (do not exit — discovery is not a terminal step).
+Resolution order — first hit wins:
 
-If `team_id` is **already set**, validate it against `list_teams` before using it (R11): if the cached `team_id` is absent from / inaccessible in the returned teams, fail loud per Errors ("wrong / inaccessible cached `team_id`") rather than calling other tools against an unknown team.
+a. **Repo-local config.** Read `.linear-project.yaml` in the repo root. If `team_id` is set, validate it against `list_teams` (R11): if it is absent from / inaccessible in the returned teams, fail loud per Errors ("wrong / inaccessible cached `team_id`"). Otherwise use it and continue to the router — **do not ask, do not read the global default** (the repo-local value is an explicit per-repo override and always wins).
+b. **User-global default.** If the repo-local `team_id` is missing/null, read `~/.config/linear-project/defaults.yaml`. If it has a `team_id`, validate it against `list_teams` the same way; on success, **adopt it into the repo-local `.linear-project.yaml`** (write `team_id` + `team_key`) and continue to the router **without asking**. If the global `team_id` fails validation, fall through to discovery (c) rather than failing loud — a stale global default should re-prompt, not block.
+c. **Discovery (only when neither config has a usable `team_id`).** Call `list_teams`; render a numbered list (`id`, `key`, `name`); prompt "Which team should hold this project?" (default to the RevOps team if present). This runs before the mode question, so it is mode-agnostic. On answer, write `team_id` + `team_key` to **both** the repo-local `.linear-project.yaml` **and** the user-global `~/.config/linear-project/defaults.yaml` (creating the directory if absent) — the global write is what stops every future repo from re-asking.
 
-Discovery uses only `list_teams` and this skill's own `.linear-project.yaml`. It reads no external config.
+Discovery is not a terminal step — after any branch resolves the team, continue to the smart-default router.
+
+Under `--dry-run`, neither the repo-local nor the global write executes (print `would: write team_id <id>` for each); validation reads still run.
+
+This skill is self-contained: `list_teams`, the repo-local `.linear-project.yaml`, and the user-global `~/.config/linear-project/defaults.yaml` are its **only** config sources. It reads no external config — in particular never `.atlas-config.yaml`.
 
 ### 2. Smart-default router (bare `/linear-project`)
 
@@ -389,7 +402,7 @@ In `--dry-run`, prefix every write line with `would:` and write nothing.
 - **403 (forbidden / no write access)** → fail loud with a permissions message ("the Linear token lacks write access to this project — check team membership / project access"). This is *not* a re-auth case (re-auth won't help) and is a realistic outcome of adopting a project (Step 3 h). **Do not retry, do not re-auth-prompt.**
 - **Other 4xx** → fail loud; never retry.
 - **Linear MCP unreachable at startup** → restart Claude Code (the MCP loads at startup) and re-authenticate if prompted.
-- **Wrong / inaccessible cached `team_id`** → after reading a cached `team_id`, cross-check it against `list_teams`; if it is absent or inaccessible, fail loud ("cached team_id is not in your accessible teams — fix `team_id` in `.linear-project.yaml` or delete the file to re-run discovery"). Do not proceed against an unknown team.
+- **Wrong / inaccessible cached `team_id`** → after reading a cached `team_id`, cross-check it against `list_teams`. **Repo-local** (`.linear-project.yaml`): if it is absent or inaccessible, fail loud ("cached team_id is not in your accessible teams — fix `team_id` in `.linear-project.yaml` or delete the file to re-run discovery"); do not proceed against an unknown team. **User-global** (`~/.config/linear-project/defaults.yaml`): a stale/invalid `team_id` does **not** fail loud — it falls through to discovery (Step 1c re-prompts and overwrites the bad global default).
 - **No brainstorm artifact found on create (CE mode only)** → stop with: "No brainstorm found. Run `/ce-brainstorm` first, then re-run /linear-project." (AE2) This stop is CE-only; custom mode has no brainstorm and never reaches it (the Step 2 mode gate fires first).
 - **`save_project` fails on create** → do not write config; surface the error; do not create milestones.
 - **Per-stage API error during push** → preserve config (do not corrupt it), continue with other stages, surface the failed stage in the summary.

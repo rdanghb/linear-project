@@ -35,16 +35,23 @@ claude mcp add --transport http linear-server https://mcp.linear.app/mcp
 
 The first time the MCP connects, a browser OAuth flow opens — authorize it. If you later see auth errors, re-run the command above and re-authenticate.
 
-### 2. Install the Compound Engineering skill repo
+### 2. Install the Compound Engineering plugin
 
-`/linear-project` ships alongside the Compound Engineering skills. Install/enable the CE plugin per its own setup, so the `ce-*` skills (`/ce-brainstorm`, `/ce-plan`, `/ce-work`, `/ce-code-review`, `/ce-compound`) are available.
+`/linear-project` depends on the `ce-*` skills (`/ce-brainstorm`, `/ce-plan`, `/ce-work`, `/ce-code-review`, `/ce-compound`). Install the Compound Engineering plugin from its marketplace inside Claude Code:
+
+```
+/plugin marketplace add EveryInc/compound-engineering-plugin
+/plugin install compound-engineering
+```
+
+Restart Claude Code so the `ce-*` skills load. (Source: [github.com/EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin).)
 
 ### 3. Enable `/linear-project`
 
-Copy the skill into your Claude Code skills directory:
+Clone this repo straight into your Claude Code skills directory:
 
 ```bash
-cp -R skills/linear-project ~/.claude/skills/
+git clone https://github.com/rdanghb/linear-project.git ~/.claude/skills/linear-project
 ```
 
 Restart Claude Code so it picks up the new skill (and the MCP loads at startup).
