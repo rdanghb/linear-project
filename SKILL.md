@@ -16,7 +16,7 @@ Create and maintain one Linear project that mirrors the Compound Engineering wor
 ## Invocation
 
 - `/linear-project` — smart default: inspect repo + config state and do the next right thing (discover team → create → push a new stage → report status). **On a fresh project it first asks the project-kind question** — a standard **CE build** (fixed six milestones) or a **custom-milestone ops project** (user-defined phases, inline discovery) — and routes accordingly. The CE path is unchanged; see Step 2 and `references/custom-milestone-mode.md`.
-- `/linear-project --create` — force the create lifecycle (project page + six milestones + push Brainstorm).
+- `/linear-project --create` — force the **CE** create lifecycle (project page + six milestones + push Brainstorm). This flag is CE-only and bypasses the project-kind question; custom-milestone projects are reached via bare `/linear-project` (answer "custom" at the mode question) or a config already set to `mode: custom`.
 - `/linear-project --push-brainstorm` — push the brainstorm artifact into the Brainstorm milestone.
 - `/linear-project --push-plan` — push the plan artifact into the Plan milestone.
 - `/linear-project --repush [stage]` — re-push a changed-but-same-shape artifact (e.g. a typo-fixed plan) over its existing snapshot. Scoped to re-snapshotting; does NOT trigger the post-create change classification prompt.
@@ -115,7 +115,7 @@ Read `.linear-project.yaml` in the repo root. If it is missing OR `team_id` is n
 
 a. Call `list_teams`.
 b. Render a numbered list of teams to the user (`id`, `key`, `name`).
-c. Prompt: "Which team should hold this CE project?" (default to the RevOps team if present).
+c. Prompt: "Which team should hold this project?" (default to the RevOps team if present). Team discovery runs before the mode question, so it is mode-agnostic.
 d. Write `team_id` + `team_key` into `.linear-project.yaml`.
 e. Continue to the smart-default router (do not exit — discovery is not a terminal step).
 
@@ -125,7 +125,7 @@ Discovery uses only `list_teams` and this skill's own `.linear-project.yaml`. It
 
 ### 2. Smart-default router (bare `/linear-project`)
 
-**Mode gate (fresh project — fires before any brainstorm check).** When config has **no `linear_project_id`** (a fresh project), the FIRST action is the project-kind question — asked *before* the repo is even scanned for a brainstorm, because custom mode legitimately has no brainstorm and the missing-brainstorm stop must never fire ahead of the mode choice. Fire the blocking question tool:
+**Mode gate (fresh project — fires before any brainstorm check).** When config has **no `linear_project_id`** (a fresh project), the FIRST action is the project-kind question — asked *before* the repo is even scanned for a brainstorm, because custom mode legitimately has no brainstorm and the missing-brainstorm stop must never fire ahead of the mode choice. **Skip the question if `mode` is already set in config** (an interrupted prior run persisted the choice before creating the project — line below); reuse the persisted `mode` rather than re-asking. Otherwise fire the blocking question tool:
 
 > **"Standard CE build (fixed six milestones), or a custom-milestone ops project?"**
 > - **CE build** — a product/feature build that follows the fixed CE spine (Brainstorm → Plan → Work → AI Review → Human Review → CE). Sourced from a `/ce-brainstorm` artifact.
@@ -163,7 +163,7 @@ Explicit flags (`--create`, `--push-*`, `--repush`, `--status`) override the rou
 
 Runs once per project. Skip if `linear_project_id` is already set (unless `--create` is forced on an empty config).
 
-a. Locate the brainstorm artifact: glob `docs/brainstorms/*-requirements.md`. If none, stop with the "brainstorm first" message (AE2). If multiple, pick latest-by-date and confirm the choice with the owner before proceeding.
+a. **(CE mode only.)** Locate the brainstorm artifact: glob `docs/brainstorms/*-requirements.md`. If none, stop with the "brainstorm first" message (AE2). If multiple, pick latest-by-date and confirm the choice with the owner before proceeding. **When this lifecycle is reused by the custom path (Step C.4), step a is replaced** — custom mode has no brainstorm; it derives the page fields from the Discovery doc (`*-discovery.md`) instead. The brainstorm glob and the AE2 stop are CE-only and must not fire on the custom path.
 b. Derive the project page fields from the brainstorm:
    - **Name** = the brainstorm title.
    - **Short Description** (`summary`, ≤255 chars) = a one-line distillation of the Summary block.
@@ -171,7 +171,7 @@ b. Derive the project page fields from the brainstorm:
 c. Prompt the owner (blocking question tool) for:
    - **Priority** — 0=None, 1=Urgent, 2=High, 3=Medium, 4=Low.
    - **Start date** and **Target date** (YYYY-MM-DD).
-d. Read the git repo URL: `git remote get-url origin`. Fold it into the Brief as a markdown link (`[repo](<url>)`). **There is no project-link MCP tool** — the repo URL lives in the Brief, not a separate link resource (R4). If there is no `git remote`, warn and continue without the link. Also embed a **stable build-key marker** in the Brief — a machine-readable line `linear-project-key: <sha of (repo-remote-URL + brainstorm filename)>`. This key survives project renames and Brief prose edits and disambiguates multiple builds in one repo; it is the primary key the pre-create adoption query (step d.2) and any future adoption match on.
+d. Read the git repo URL: `git remote get-url origin`. Fold it into the Brief as a markdown link (`[repo](<url>)`). **There is no project-link MCP tool** — the repo URL lives in the Brief, not a separate link resource (R4). If there is no `git remote`, warn and continue without the link. Also embed a **stable build-key marker** in the Brief — a machine-readable line `linear-project-key: <sha of (repo-remote-URL + brainstorm filename)>`. This key survives project renames and Brief prose edits and disambiguates multiple builds in one repo; it is the primary key the pre-create adoption query (step d.2) and any future adoption match on. Embed the **mode marker** alongside it — a line `linear-project-mode: ce` — so a fresh clone with no local config can re-establish mode from the Brief before any scaffold/push (the read-mode fallback at Step 2, and the bidirectional mode guards at Step 4 / Step C.6, both depend on this marker existing). This is the CE-side counterpart to Step C.4's `linear-project-mode: custom` marker.
 
 d.1. **Pre-create adoption query (Reconcile state, Create row — required before any `save_project`):** query `list_projects` scoped to `team_id` and look for an already-existing project for this build, matching in priority order (Decision 3):
    1. **Build key (primary):** the `linear-project-key:` marker in the project Brief.
@@ -190,7 +190,7 @@ e. Create the project (only when step d.2 resolves to "create"):
    save_project(
      name        = <Name>,
      summary     = <Short Description ≤255>,
-     description = <Brief + repo markdown link + linear-project-key marker>,
+     description = <Brief + repo markdown link + linear-project-key marker + linear-project-mode: ce marker>,
      priority    = <0-4>,
      startDate   = <start>,
      targetDate  = <target>,
@@ -233,7 +233,7 @@ The read-then-create guard — not the MCP — is what enforces the six-mileston
 
 **Push a stage artifact** (Brainstorm in the create lifecycle; Plan and others when their stage completes):
 
-a. Locate the stage's git markdown (Brainstorm → `docs/brainstorms/*-requirements.md`; Plan → `docs/plans/*-plan.md`; latest-by-date, confirm if ambiguous).
+a. Locate the stage's git markdown (Brainstorm → `docs/brainstorms/*-requirements.md`; Plan → `docs/plans/*-plan.md` **excluding `*-ops-plan.md`**; latest-by-date, confirm if ambiguous). The `*-ops-plan.md` exclusion is load-bearing: the bare `*-plan.md` glob would otherwise match a custom project's `<slug>-ops-plan.md` in a mixed repo and ingest an ops plan as a CE Plan artifact. The CE plan locator must filter out `*-ops-plan.md` so the two modes' plan artifacts stay disjoint.
 
 Each push writes **two Documents** — the **full markdown** (source of truth) and a **plain-language summary** (primary, reader-facing). Both are idempotent (update-by-id, never duplicate). The full Document is pushed first so the summary can link to it.
 
@@ -313,7 +313,7 @@ The parallel branch for ad hoc ops projects (Step 2 routes here when `mode: cust
 
 **C.2 — Milestone elicitation (adaptive).** Detect what the owner brought (see the reference): **paste-structured** → structure the bullets into the ordered `milestones` list in the owner's order, confirm; **fuzzy goal** → interview to derive the phases, then confirm the ordered list. Either way the milestones are the owner's — no fixed spine, no imposed CE review/CE stages.
 
-**C.3 — Write local docs (git is canonical).** Generate the plain-language Discovery and Plan docs from the conversation (shapes per the reference) and **write them to local git markdown first**, using the disjoint globs: Discovery → `docs/brainstorms/<slug>-discovery.md`, Plan → `docs/plans/<slug>-ops-plan.md` (`<slug>` = the project name, kebab-cased). These suffixes are disjoint from the CE `*-requirements.md` / `*-plan.md` globs so a mixed repo never cross-matches. Re-runs detect content change via the same normalized `content_hash` (Step 6 normalization rule).
+**C.3 — Write local docs (git is canonical).** Generate the plain-language Discovery and Plan docs from the conversation (shapes per the reference) and **write them to local git markdown first**, using these globs: Discovery → `docs/brainstorms/<slug>-discovery.md`, Plan → `docs/plans/<slug>-ops-plan.md` (`<slug>` = the project name, kebab-cased). Discovery is disjoint from CE's `*-requirements.md` by suffix. Plan is NOT disjoint by suffix alone — `<slug>-ops-plan.md` matches the bare `*-plan.md` CE glob — so the disjointness is enforced on the **CE side**: the Step 5 CE plan locator explicitly excludes `*-ops-plan.md` (Step 5 a). A mixed repo never cross-matches as long as that exclusion holds. Re-runs detect content change via the same normalized `content_hash` (Step 6 normalization rule).
 
 **C.4 — Create the project.** Reuse Step 3's create lifecycle **by reference** — same page-population field derivation and the same pre-create adoption query (Reconcile Create row, build-key / repo-URL / name match, adopt-or-create decision, concurrent-create detection, read-back rule). Differences for custom:
    - **Name / Short Description / Brief** are derived from the **Discovery doc** (problem + beneficiary prose), not a brainstorm.
@@ -390,11 +390,10 @@ In `--dry-run`, prefix every write line with `would:` and write nothing.
 - **Other 4xx** → fail loud; never retry.
 - **Linear MCP unreachable at startup** → restart Claude Code (the MCP loads at startup) and re-authenticate if prompted.
 - **Wrong / inaccessible cached `team_id`** → after reading a cached `team_id`, cross-check it against `list_teams`; if it is absent or inaccessible, fail loud ("cached team_id is not in your accessible teams — fix `team_id` in `.linear-project.yaml` or delete the file to re-run discovery"). Do not proceed against an unknown team.
-- **No brainstorm artifact found on create** → stop with: "No brainstorm found. Run `/ce-brainstorm` first, then re-run /linear-project." (AE2)
+- **No brainstorm artifact found on create (CE mode only)** → stop with: "No brainstorm found. Run `/ce-brainstorm` first, then re-run /linear-project." (AE2) This stop is CE-only; custom mode has no brainstorm and never reaches it (the Step 2 mode gate fires first).
 - **`save_project` fails on create** → do not write config; surface the error; do not create milestones.
 - **Per-stage API error during push** → preserve config (do not corrupt it), continue with other stages, surface the failed stage in the summary.
 - **Cached project not found / archived** (`get_project` on `linear_project_id` returns not-found/archived) → fail loud; offer confirm-to-clear (Step 3 dead-project recovery). On confirm, archive the dead id to `previous_projects` and recreate. Never silently recreate from a dead id.
-- **403 on an adopted project id** (`save_*` returns forbidden) → fail loud as a permissions error: "the Linear token lacks write access to this project — check team membership / project access." This is distinct from a 401 re-auth; do not re-auth-prompt and do not retry.
 - **`.linear-project.yaml` malformed** → fail loud with the file path; do not silently recreate it.
 - **Custom path — discovery floor unsatisfied** → do **not** create the project. The uncertainty / open-decision floor (Step C.1, `references/custom-milestone-mode.md`) is non-skippable; if the owner has not surfaced what's uncertain, hold and ask, even when milestones were pasted. A custom project is never produced from elicitation alone.
 - **Cross-mode stage flag** (`--repush <stage>` or `--push-brainstorm`/`--push-plan` whose stage is not valid for the project's `mode`) → fail loud with the **mode-aware hint** (e.g. "`brainstorm` is not a pushable stage for a custom project; valid: discovery, plan"). Stage-named `--push-*` flags are CE-only. Do not silently no-op or guess.

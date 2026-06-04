@@ -67,11 +67,11 @@ Examples from the Franchise Lead List (below): for "verify existing franchisees 
 
 The custom path generates two plain-language docs from the inline conversation, writes them to **local git markdown first** (git is canonical for content; Linear is a visibility snapshot), then pushes each as a **single project-level Linear Document** (no summary+full split — custom docs are born legible).
 
-**Filename globs (disjoint from CE artifacts — load-bearing):**
-- Discovery → `docs/brainstorms/<slug>-discovery.md` (disjoint from CE's `*-requirements.md`)
-- Plan → `docs/plans/<slug>-ops-plan.md` (disjoint from CE's `*-plan.md`)
+**Filename globs (kept separable from CE artifacts — load-bearing):**
+- Discovery → `docs/brainstorms/<slug>-discovery.md` (disjoint from CE's `*-requirements.md` by suffix)
+- Plan → `docs/plans/<slug>-ops-plan.md` (**not** disjoint from CE's `*-plan.md` by suffix — see below)
 
-The `-discovery` / `-ops-plan` suffixes are the load-bearing property: a CE run cannot glob a custom artifact, an external `/ce-plan` or `/ce-work` scan cannot ingest an ops plan as a build plan, and two custom projects in one repo stay separable by slug. The human-readable `<slug>` is the owner's project name, kebab-cased.
+The `-discovery` suffix is genuinely disjoint: CE's `*-requirements.md` glob can never match it. The `-ops-plan.md` suffix is **not** disjoint from the bare `*-plan.md` CE glob — `<slug>-ops-plan.md` ends in `-plan.md` and would match. Separability is therefore enforced on the **CE side**: the SKILL.md Step 5 CE plan locator globs `docs/plans/*-plan.md` **excluding `*-ops-plan.md`**. That exclusion is the load-bearing property in the plan direction: a CE run cannot glob a custom ops plan, an external `/ce-plan` or `/ce-work` scan that respects the same exclusion cannot ingest an ops plan as a build plan, and two custom projects in one repo stay separable by slug. The human-readable `<slug>` is the owner's project name, kebab-cased.
 
 **Discovery doc shape** (plain language — for readers who don't live in the terminal):
 - **Problem** — what's being solved (from question 1).

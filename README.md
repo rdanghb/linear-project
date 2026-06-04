@@ -154,7 +154,7 @@ Either way the milestones are **yours** — no imposed CE review/CE stages, no A
 - A plain-language **Discovery** Document — problem, beneficiary, uncertainties, and the open decisions *with* their brainstormed options.
 - A plain-language **Plan** Document — your ordered milestones and the approach for each phase.
 
-Both docs are written to local git markdown first (git is canonical), then pushed as single project-level Linear Documents. They live under disjoint filename globs (`docs/brainstorms/<slug>-discovery.md`, `docs/plans/<slug>-ops-plan.md`) so they never collide with CE artifacts.
+Both docs are written to local git markdown first (git is canonical), then pushed as single project-level Linear Documents. They live under their own filename globs (`docs/brainstorms/<slug>-discovery.md`, `docs/plans/<slug>-ops-plan.md`). The discovery glob is naturally distinct from CE's `*-requirements.md`; the ops-plan glob ends in `-plan.md`, so the CE plan locator explicitly excludes `*-ops-plan.md` to keep the two modes' plan artifacts from colliding in a mixed repo.
 
 `--status` and `--repush discovery` / `--repush plan` work in custom mode. The CE-only flags (`--push-brainstorm`, `--push-plan`) do not.
 

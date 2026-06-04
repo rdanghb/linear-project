@@ -1,7 +1,7 @@
 ---
 date: 2026-06-04
 type: feat
-status: active
+status: completed
 origin: docs/brainstorms/2026-06-04-linear-project-custom-milestone-mode-requirements.md
 title: "feat: Custom-milestone mode for /linear-project"
 ---
