@@ -27,6 +27,28 @@ The mode is chosen **once, at create time**, and is fixed for the life of the pr
 
 ## Setup (one-time)
 
+### Let Claude set this up (semi-automated)
+
+Setup is **not fully hands-off** — three steps are human-gated and Claude cannot do them for you (a browser OAuth click, two `/plugin` slash commands, and restarting Claude Code). But Claude can run the shell steps and walk you through the rest. Open a Claude Code session and paste:
+
+> Read the README in this repo and help me set up `/linear-project`. Run the shell steps for me (the `claude mcp add` command and the `git clone` into my skills dir). Stop and tell me clearly each time **I** need to do something you can't — the Linear OAuth browser click, the `/plugin` slash commands, and restarting Claude Code — then wait for me to confirm before continuing.
+
+What Claude does vs. what you do:
+
+| Step | Who | Why |
+|------|-----|-----|
+| `claude mcp add … linear-server …` | **Claude** (shell) | Ordinary shell command |
+| Authorize Linear in the browser | **You** | OAuth click — opens after first MCP connect |
+| `/plugin marketplace add …` + `/plugin install …` | **You** | Slash commands typed into the Claude Code prompt; Claude can't fire its own harness commands |
+| Restart Claude Code (loads `ce-*`) | **You** | Claude can't restart its own host process |
+| `git clone … ~/.claude/skills/linear-project` | **Claude** (shell) | Ordinary shell command |
+| Restart Claude Code (loads `/linear-project`) | **You** | Same as above |
+| First `/linear-project` run | **You** | The skill only exists after the clone + restart |
+
+> **Chicken-and-egg:** `/linear-project` itself doesn't exist in the session until **after** the clone + restart, so the skill can't install itself — the *first* session just runs the shell steps and guides you; a *later* session has the skill loaded.
+
+Prefer to do it by hand? The four manual steps below are the canonical reference.
+
 ### 1. Install the Linear MCP and complete OAuth
 
 ```bash
