@@ -1,5 +1,7 @@
 # Canonical CE Milestone Spine
 
+**Scope: CE-build mode only.** This file governs the fixed six-milestone CE spine used by `mode: ce`. It does **not** govern `mode: custom` (custom-milestone ops projects), whose milestones are user-defined and carry no fixed names, order, done-signals, or CE review stages — see `references/custom-milestone-mode.md`.
+
 **Single source of truth** for the six Compound Engineering milestones. Both the `/linear-project` skill (automated scaffold) and `references/native-template.md` (manual fallback) reference this file. The two paths must stay structurally identical — same six milestones, same order, same done-signals (R15 parity). Change them here, in one place.
 
 The spine is fixed. Projects may append a **post-hoc milestone** after CE (see SKILL.md "Post-create change classification"), but the six core milestones below are always created, always in this order.

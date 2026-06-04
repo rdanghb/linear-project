@@ -1,6 +1,8 @@
 # Native Linear Template — Manual Fallback
 
-The `/linear-project` skill is the standard, automated path. Use this manual procedure when a project's complexity exceeds the standard scaffold and you want to hand-create or customize it directly in the Linear UI.
+**Scope: CE-build mode only.** This manual fallback covers the fixed six-milestone CE spine (`mode: ce`). It does **not** cover `mode: custom` (custom-milestone ops projects) — those have user-defined milestones, no fixed spine, no CE review stages, and **no manual-parity path**: custom-milestone projects are skill-only. There is nothing to hand-build for them, because their structure is whatever the owner defines during the skill's inline discovery (see `references/custom-milestone-mode.md`).
+
+The `/linear-project` skill is the standard, automated path. Use this manual procedure when a CE-build project's complexity exceeds the standard scaffold and you want to hand-create or customize it directly in the Linear UI.
 
 **Why this is manual:** Linear's reusable project-template feature is not creatable via the MCP. There is no MCP tool to define or export a saved project template, so the fallback is a documented Linear-UI procedure plus the parity checklist below — not an MCP artifact. The skill remains the only automated path.
 
