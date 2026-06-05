@@ -27,11 +27,13 @@ The mode is chosen **once, at create time**, and is fixed for the life of the pr
 
 ## Setup (one-time)
 
+> **What "restart Claude Code" means — read this first.** Setup requires restarting Claude Code **twice**, and a half-restart silently fails (the new skill/MCP just never appears). "Restart" means **fully quit and reopen the app** — not `/clear`, not a new chat, not a new terminal session. On the desktop app: quit it entirely (Cmd-Q / right-click the dock or tray icon → Quit), then reopen. In a terminal: exit the `claude` process completely, then start it again. If the skill still doesn't show up after a clean quit-and-reopen, **reboot the machine** and reopen — that's the nuclear option, rarely needed. **When to restart: once after step 2 (loads the `ce-*` skills) and once after step 3 (loads `/linear-project`).** Don't skip either.
+
 ### Let Claude set this up (semi-automated)
 
 Setup is **not fully hands-off** — three steps are human-gated and Claude cannot do them for you (a browser OAuth click, two `/plugin` slash commands, and restarting Claude Code). But Claude can run the shell steps and walk you through the rest. Open a Claude Code session and paste:
 
-> Read the README in this repo and help me set up `/linear-project`. Run the shell steps for me (the `claude mcp add` command and the `git clone` into my skills dir). Stop and tell me clearly each time **I** need to do something you can't — the Linear OAuth browser click, the `/plugin` slash commands, and restarting Claude Code — then wait for me to confirm before continuing.
+> Read the README in this repo and help me set up `/linear-project`. Run the shell steps for me (the `claude mcp add` command and the `git clone` into my skills dir). Stop and tell me clearly each time **I** need to do something you can't — the Linear OAuth browser click, the `/plugin` slash commands, and the two Claude Code restarts (tell me exactly when each restart happens and that "restart" means fully quitting and reopening the app, not `/clear`). Wait for me to confirm before continuing. **Setup isn't done when the install finishes** — once the skill loads, walk me through running `/linear-project` to create and push my first real project to Linear end-to-end, in whichever mode fits what I'm working on. Don't stop until I have a live project in Linear.
 
 What Claude does vs. what you do:
 
@@ -40,10 +42,10 @@ What Claude does vs. what you do:
 | `claude mcp add … linear-server …` | **Claude** (shell) | Ordinary shell command |
 | Authorize Linear in the browser | **You** | OAuth click — opens after first MCP connect |
 | `/plugin marketplace add …` + `/plugin install …` | **You** | Slash commands typed into the Claude Code prompt; Claude can't fire its own harness commands |
-| Restart Claude Code (loads `ce-*`) | **You** | Claude can't restart its own host process |
+| **Restart #1** — quit & reopen Claude Code (loads `ce-*`) | **You** | Claude can't restart its own host process; skills only load on a fresh start |
 | `git clone … ~/.claude/skills/linear-project` | **Claude** (shell) | Ordinary shell command |
-| Restart Claude Code (loads `/linear-project`) | **You** | Same as above |
-| First `/linear-project` run | **You** | The skill only exists after the clone + restart |
+| **Restart #2** — quit & reopen Claude Code (loads `/linear-project`) | **You** | Same as above |
+| First `/linear-project` run — create + push your first project | **You** | The skill only exists after the clone + restart #2 |
 
 > **Chicken-and-egg:** `/linear-project` itself doesn't exist in the session until **after** the clone + restart, so the skill can't install itself — the *first* session just runs the shell steps and guides you; a *later* session has the skill loaded.
 
@@ -66,7 +68,7 @@ The first time the MCP connects, a browser OAuth flow opens — authorize it. If
 /plugin install compound-engineering
 ```
 
-Restart Claude Code so the `ce-*` skills load. (Source: [github.com/EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin).)
+**Restart #1 — now fully quit and reopen Claude Code** so the `ce-*` skills load. (Quit the app entirely, not `/clear` or a new chat — see the callout at the top of Setup.) (Source: [github.com/EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin).)
 
 ### 3. Enable `/linear-project`
 
@@ -76,17 +78,32 @@ Clone this repo straight into your Claude Code skills directory:
 git clone https://github.com/rdanghb/linear-project.git ~/.claude/skills/linear-project
 ```
 
-Restart Claude Code so it picks up the new skill (and the MCP loads at startup).
+**Restart #2 — fully quit and reopen Claude Code** so it picks up the new skill (and the MCP loads at startup). After this restart, type `/` and confirm `/linear-project` appears in the list before moving on. If it doesn't, you didn't fully quit — close the app completely and reopen (reboot the machine only as a last resort).
 
-### 4. First run
+### 4. Create your first project (don't stop at install)
 
-From inside a repo that has a CE brainstorm (`docs/brainstorms/*-requirements.md`):
+**Installing the skill is not the finish line.** You're only set up once you've pushed a real, live project into Linear. Do this now, while you're here — it's the dogfood that proves the whole loop works end-to-end, and it's the same flow you'll use every time after. Pick whichever of the two streams matches what you're actually working on:
+
+**Stream A — CE build.** From inside a repo that has a CE brainstorm (`docs/brainstorms/*-requirements.md`):
 
 ```
 /linear-project
 ```
 
-On the **first run** the skill asks which Linear team should hold your projects (pick RevOps) and caches the choice in a repo-local `.linear-project.yaml`. On a fresh project it also asks the **project-kind question** (CE build vs custom-milestone ops). For a CE build it then creates the project, scaffolds the six milestones, and pushes your brainstorm. For custom mode it runs discovery first (see "Custom-milestone projects" below). That's it — you're set up.
+Don't have a brainstorm yet? Run `/ce-brainstorm` first (that's the intended on-ramp), then come back.
+
+**Stream B — custom-milestone ops project.** For ad hoc ops work (a lead list, a vendor eval) with no brainstorm — run the same command from any repo:
+
+```
+/linear-project
+```
+
+On this **first run** the skill asks which Linear team should hold your projects (pick **RevOps**) and caches the choice in a repo-local `.linear-project.yaml`. Then it asks the **project-kind question** (CE build vs custom-milestone ops) — answer based on which stream you picked above. From there:
+
+- **CE build** → it creates the project, scaffolds the six milestones, and pushes your brainstorm (then run it again after `/ce-plan` to push the plan).
+- **Custom mode** → it runs the inline discovery floor first (problem / beneficiary / uncertainty / open decisions — see "Custom-milestone projects" below), then creates the project with your milestones and pushes the Discovery + Plan docs.
+
+**You're done when you can open Linear and see your project** — milestones scaffolded and at least one Document (your brainstorm summary, or your Discovery doc) attached. Open it, confirm it reads cleanly to someone who doesn't live in the terminal, and you've completed the loop. *Now* you're set up.
 
 ## The workflow
 
