@@ -15,6 +15,21 @@ The spine is fixed. Projects may append a **post-hoc milestone** after CE (see S
 | 5 | Human Review | (stakeholders) | Stakeholder UAT signoff is recorded. |
 | 6 | CE | `/ce-compound` | Ongoing — fed post-launch and after each bug triaged via `/ce-compound`. Never "closed" like a build milestone. |
 
+## Tracker issues drive progress (one per stage)
+
+Linear computes each milestone's progress — and the project rollup — from the **issues** completed under it, **not** from the milestone description. So every stage (except CE) is backed by a skill-managed **tracker issue** whose completion is what advances the bar:
+
+| # | Milestone | Tracker issues | State managed by |
+|---|-----------|----------------|------------------|
+| 1 | Brainstorm | 1 | skill — completed on artifact push |
+| 2 | Plan | 1 | skill — completed on artifact push |
+| 3 | Work | 1 | human — closes at owner-set 100% |
+| 4 | AI Review | **2** (Claude slot, Codex slot) | human — closes each on capture |
+| 5 | Human Review | 1 | human — closes on UAT signoff |
+| 6 | CE | **0** (ongoing milestone, never 100%) | n/a |
+
+The **done-signal stub stays on the milestone description** (below); the **plain-language synopsis + Document links live on the tracker issue body**, not the description. Brainstorm and Plan are auto-completed by the skill on artifact push (the push is their done-signal); Work, both AI Review issues, and Human Review are created open and closed by a human. See `SKILL.md` Step 4 (seeding), Step 5 (push + auto-complete), and the single-Issue reconcile/push guard.
+
 ## Milestone description stubs
 
 Each milestone is created with a short description that states its done-signal, so the "complete" bar is unambiguous per stage.

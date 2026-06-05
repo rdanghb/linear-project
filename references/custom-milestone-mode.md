@@ -1,6 +1,6 @@
 # Custom-Milestone Mode — Discovery, Elicitation, and Doc Generation
 
-The reference for the `mode: custom` path of `/linear-project`. The CE spine (`references/milestones.md`, `references/native-template.md`) does **not** govern custom mode — custom projects have **no fixed milestones, no AI Review / Human Review / CE stages, and no manual-template parity path.** This file carries the inline discovery question core, the forcing-function rule (floor + ceiling), the stopping condition, the adaptive elicitation heuristics, the solution-brainstorming behavior, and the Discovery/Plan doc-generation shape. `SKILL.md` owns the routing gate and the custom-path execution steps; it points here for the conversational substance.
+The reference for the `mode: custom` path of `/linear-project`. The CE spine (`references/milestones.md`, `references/native-template.md`) does **not** govern custom mode — custom projects have **no fixed milestones, no AI Review / Human Review / CE stages, and no manual-template parity path.** This file carries the inline discovery question core, the forcing-function rule (floor + ceiling), the stopping condition, the adaptive elicitation heuristics, the phase-vs-issue decision grammar, the solution-brainstorming behavior, and the Discovery/Plan doc-generation shape. `SKILL.md` owns the routing gate and the custom-path execution steps; it points here for the conversational substance.
 
 **Why this mode exists.** Much of RevOps' real work is ad hoc, manual ops — list-building, vendor evals, data-matching trials — not product/feature builds. The fixed CE spine is the wrong shape for it. But the behavioral gap the mode closes is *discovery-skipping*: owners jump straight to executing without thinking through what they're solving or what's uncertain. The custom path's whole point is the **forcing function** — you cannot get a Linear project out of an ops idea without first answering "what are you solving, and what's uncertain about it?" Custom milestones just make the structure fit ops work; the forced discovery is the value.
 
@@ -55,6 +55,25 @@ Either way the milestones are **the owner's** — no fixed spine, no imposed CE 
 
 ---
 
+## Phase-vs-issue decision grammar (co-design the structure, don't impose it)
+
+Linear computes a phase's progress from the **issues** completed under it, so a custom phase with no issues can never read anything but 0%. Elicitation therefore produces a **phase→issue tree**, not just a milestone list. Custom mode does not impose a fixed one-tracker-per-phase shape — the owner co-designs the breakdown with the skill as a thinking partner.
+
+**Distinguishing rule (give this to the owner verbatim when it helps):** "A *phase* (milestone) is a span of the project that has a meaningful done-state you'd report on — it groups work. An *issue* is one discrete piece of work inside a phase that one person could pick up and close."
+
+**Elicitation sequence — one question per turn (mirror the discovery discipline):**
+1. **Phases:** "What are the major phases this project moves through, start to finish?" → these become the ordered milestones, in the owner's order.
+2. **Issues, per phase in turn:** "What discrete pieces of work, if completed, would mean this phase is done?" → these become that phase's `issues` list.
+3. **Confirm the full phase→issue tree** back to the owner before any creation (parity with the milestone-list confirmation).
+
+**Ambiguity resolution (never silently classify).** When an owner names something that could be either a phase or an issue (e.g. "GTM rollout"), ask one disambiguating question — "Is that a span with multiple pieces of work under it (a phase), or one thing someone closes (an issue)?" — and route by the answer. Do not guess.
+
+**Stopping criterion.** Elicitation of the tree ends when **every named phase has either ≥1 issue or an explicit owner "no discrete work for this one"** (an empty phase is allowed — it creates the milestone with no tracker and reads 0% until the owner adds work). This is in addition to the discovery floor, which still binds first.
+
+**Custom issues are owner-closed.** Custom mode has no skill-performed done-signal, so the skill creates every co-designed issue **open** and never auto-completes it — the owner closes each as the real work finishes, which is what advances the phase. All custom issues carry one shared `linear-project:custom` label; the **config-stored issue id is the sole reconcile key** (the shared label is not unique per issue), so re-runs adopt prior issues by id and never duplicate. SKILL.md Step C.7 owns the creation mechanics.
+
+---
+
 ## Solution brainstorming (be a thinking partner, not a transcriber)
 
 For open decisions embedded in the work, **offer creative options** — don't just record the question. The point is to help the owner think, not to file their uncertainty verbatim.
@@ -80,8 +99,8 @@ The `-discovery` suffix is genuinely disjoint: CE's `*-requirements.md` glob can
 - **Open decisions + options** — each embedded decision (question 4) with the brainstormed options, not just the question.
 
 **Plan doc shape** (plain language):
-- **Milestones** — the ordered user-defined phases.
-- **Approach per phase** — what each phase does and produces, in the owner's order.
+- **Phases** — the ordered user-defined milestones.
+- **Approach + work per phase** — what each phase does and produces, in the owner's order, and the discrete issues under it (the co-designed phase→issue tree) that, completed, mean the phase is done.
 
 Both docs are deliberately short — they are born from a lightweight conversation, not a heavyweight artifact. No implementation jargon, no code, no file-layout detail.
 
@@ -94,7 +113,7 @@ An owner arrives with pasted bullets:
 > Milestone 1: Franchisor
 > Milestone 2: Clay
 
-**Elicitation (paste-structured):** structure into the ordered list `[{name: "Franchisor"}, {name: "Clay"}]`, in the owner's order; confirm.
+**Elicitation (paste-structured):** structure into the ordered list `[{name: "Franchisor"}, {name: "Clay"}]`, in the owner's order; confirm. Then elicit the **issues under each phase** (the phase→issue tree): e.g. Franchisor → "pull franchisor master list", "verify each franchisor is active"; Clay → "build the Clay enrichment table", "QA the enriched output". Confirm the full tree before creation.
 
 **Discovery floor (non-skippable, even though milestones are clear on arrival):** surface what's uncertain and the open decisions. Two embedded decisions emerge:
 1. **"Verify existing franchisees vs find net-new"** — brainstorm: verifying existing reuses known accounts but misses growth; net-new expands the list but is unqualified; a sequenced approach (verify first, then net-new) may be best. Offer these, let the owner choose.
@@ -104,6 +123,6 @@ An owner arrives with pasted bullets:
 - `docs/brainstorms/franchise-lead-list-discovery.md` — problem (build a qualified franchise lead list), beneficiary (the AM team working franchise accounts), uncertainties, and the two open decisions **with** their brainstormed options.
 - `docs/plans/franchise-lead-list-ops-plan.md` — the two milestones (Franchisor, Clay) with the approach for each phase.
 
-**Push:** a project with two user-defined milestones (Franchisor, Clay) as pure execution phases — **no artifact attached to them, no synopsis link** — plus the Discovery and Plan docs as two single project-level Documents.
+**Push:** a project with two user-defined milestones (Franchisor, Clay) as pure execution phases — **no artifact attached to them, no synopsis link** — each carrying its co-designed **open tracker issues** (owner-closed, `linear-project:custom` label) so the phase progress is movable, plus the Discovery and Plan docs as two single project-level Documents.
 
-This is the target shape: pasted rough milestones → execution-phase milestones + a Discovery doc capturing the thinking + a Plan doc, with the open decisions brainstormed, not just listed.
+This is the target shape: pasted rough milestones → execution-phase milestones, each backed by the discrete issues that drive its progress + a Discovery doc capturing the thinking + a Plan doc, with the open decisions brainstormed, not just listed.
