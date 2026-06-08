@@ -15,10 +15,10 @@ The mode is chosen **once, at create time**, and is fixed for the life of the pr
 
 1. **Easy Linear Project adoption** — every CE project gets the identical six-milestone spine, so status is legible at a glance across projects and to stakeholders who don't live in the terminal.
 2. **Higher-quality builds with fewer bugs** — the project structure walks you through the Compound Engineering workflow (Brainstorm → Plan → Work → AI Review → Human Review → CE) instead of improvising.
-3. **Less manual setup** — the skill auto-scaffolds the project, the six milestones, and pushes your Brainstorm/Plan markdown into Linear.
+3. **Less manual setup** — the skill auto-scaffolds the project, the six milestones (each with a tracker issue assigned to it), and pushes your Brainstorm/Plan markdown into Linear. Milestone progress moves on its own as stages complete (see "A tracker issue per milestone").
 4. **A forcing function for ops work** — custom mode won't let you create a project without first answering what you're solving and what's uncertain about it. Most ad hoc ops work skips that thinking; this makes it unskippable.
 
-**What it does NOT automate (honest scope for v1):** Work completeness % is owner-set by hand. AI Review captures human-run Claude + Codex reviews (the skill does not run them). Human Review is stakeholder UAT signoff. CE is fed manually post-launch. In custom mode, the user-defined milestones are pure execution-tracking — the skill creates them but does not score their progress. The skill removes the *setup* toil; the *judgment* steps stay human.
+**What it does NOT automate (honest scope for v1):** Work completeness % is owner-set by hand. AI Review captures human-run Claude + Codex reviews (the skill does not run them). Human Review is stakeholder UAT signoff. CE is fed manually post-launch. The skill **does** auto-complete the two stages it actually finishes — pushing the Brainstorm or Plan artifact moves that stage's tracker issue to **Done**, advancing the milestone — but Work / AI Review / Human Review are moved to Done by a human when their manual done-signal is met. In custom mode, the user-defined milestones are pure execution-tracking — the skill creates them but does not score their progress (no tracker issue). The skill removes the *setup* toil; the *judgment* steps stay human.
 
 ## Prerequisites
 
@@ -154,8 +154,8 @@ The Linear project mirrors the six Compound Engineering stages, in order. Each s
 
 | Stage | CE step | When you invoke `/linear-project` | "Done" means |
 |-------|---------|-----------------------------------|---------------|
-| **Brainstorm** | `/ce-brainstorm` | After the brainstorm — run `/linear-project` to create the project + push the brainstorm. | A plain-language summary Document (primary) plus the full brainstorm markdown Document are in the milestone. |
-| **Plan** | `/ce-plan` | After planning — run `/linear-project` (or `--push-plan`) to push the plan. | A plain-language summary Document (primary) plus the full plan markdown Document are in the milestone. |
+| **Brainstorm** | `/ce-brainstorm` | After the brainstorm — run `/linear-project` to create the project + push the brainstorm. | Summary + full brainstorm Documents are in the milestone; the skill moves the Brainstorm tracker issue to **Done** automatically. |
+| **Plan** | `/ce-plan` | After planning — run `/linear-project` (or `--push-plan`) to push the plan. | Summary + full plan Documents are in the milestone; the skill moves the Plan tracker issue to **Done** automatically. |
 | **Work** | `/ce-work` | — (set the % in Linear yourself) | Owner-set completeness hits 100%; repo linked. |
 | **AI Review** | `/ce-code-review` + Codex | — (capture both reviews in the milestone) | Both the Claude slot and Codex slot are filled. |
 | **Human Review** | stakeholders | — (record signoff in Linear) | A stakeholder records UAT acceptance. |
@@ -164,6 +164,14 @@ The Linear project mirrors the six Compound Engineering stages, in order. Each s
 ### Two Documents per stage — summary + full
 
 Each artifact-bearing stage (Brainstorm, Plan) pushes **two Linear Documents**: a **plain-language summary** as the primary, reader-facing artifact, plus the **full markdown** it links to for technical depth. The milestone synopsis points at the summary. This keeps Linear legible to teammates and stakeholders who don't live in the terminal (the skill's adoption goal) without losing the full detail. The summary is generated from the full artifact and **regenerated whenever the full Document changes**, so it never drifts.
+
+### A tracker issue per milestone
+
+Each of the six milestones also gets **one tracker issue assigned to it**. This is what makes a stage show a real **Backlog → In Progress → Done** state and what drives the milestone's progress bar — a Linear milestone has no status of its own, so a milestone with no issues sits at **0% forever** even after its artifact is pushed. (That's the gap an earlier Documents-only version left, where Brainstorm stayed at 0% / Backlog despite being complete.)
+
+When the skill **completes** a stage it moves that stage's tracker issue to **Done** automatically: pushing the Brainstorm or Plan artifact flips its issue Backlog → Done, advancing the milestone. The other three stages are completed by a human — move **Work** to Done at 100%, **AI Review** when both reviews are captured, **Human Review** at UAT signoff — and **CE** is the ongoing milestone that's never closed. The "Done" state is whatever your team calls its completed status (discovered automatically, not hardcoded).
+
+(Tracker issues are a CE-build feature. Custom-milestone ops projects don't get them — those milestones are owner-managed execution phases.)
 
 ### When to invoke the skill
 
