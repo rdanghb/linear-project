@@ -25,6 +25,47 @@ The mode is chosen **once, at create time**, and is fixed for the life of the pr
 - **Claude Code is already installed.** This README does not cover installing Claude Code itself.
 - A Linear account with access to the **RevOps** team (or whichever team will hold your CE projects).
 
+<!-- BEGIN UAT-SETUP-REVIEW — temporary dogfood block for Lee. Remove this whole section (between the UAT-SETUP-REVIEW markers) once Lee's feedback is folded in. -->
+
+## 📋 UAT setup review (dogfood — Lee)
+
+**Lee — you're the second person to run this setup, and the goal is the same as the build itself: a clean, legible run for whoever comes next.** Justin did the first pass and caught two things, both already fixed in the steps below:
+
+- **"Restart" was ambiguous** — it now means *fully quit and reopen the app* (not `/clear`), there are **two** restarts, and there's a verification that `/linear-project` actually appears. See the callout at the top of Setup.
+- **Setup used to stop at "installed"** — it now drives you all the way to **pushing your first real project into Linear** (Step 4), because installing the skill isn't the finish line.
+
+So your run should be smoother than the cold first pass. **Your job:** confirm those two fixes actually land for you, and catch anything *new* that still trips you up. Treat anything that confuses you, breaks, or makes you guess as a bug in the doc — not a failure on your part.
+
+**As you go through "Setup (one-time)" below, please note:**
+
+- **Any step that was unclear** — wording you had to re-read, a term you didn't know, a choice you weren't sure how to make.
+- **Anything that errored or didn't match the doc** — exact command, exact error text, expected vs. actual.
+- **Anything missing** — a step you had to figure out yourself that isn't written down (a permission you had to request, a tool you had to install first).
+- **The two friction points Justin's pass targeted** — did the **restart** instructions read clearly, and did you make it past install all the way to a **live project in Linear**? If either still snagged, that's the most valuable note you can give.
+- **The OAuth / first-run moments** — the Linear MCP browser auth (Step 1) and the team-discovery + project-kind prompts (Step 4) are the likeliest remaining friction.
+- **How long it took** and where you got stuck longest.
+
+**Where to send feedback:** DM Rich directly, or drop notes in our RevOps Slack channel. Raw and messy is fine — a screenshot of an error beats a polished writeup. Even "everything worked, no notes" is useful signal.
+
+**Quick log template (copy/paste into your feedback):**
+
+```
+Step 1 (Linear MCP + OAuth):          ✅ / ⚠️ / ❌  — notes:
+Step 2 (CE plugin + Restart #1):      ✅ / ⚠️ / ❌  — notes:
+Step 3 (clone skill + Restart #2):    ✅ / ⚠️ / ❌  — notes:
+   → did `/linear-project` show up after the restart?
+Step 4 (first run → live project):    ✅ / ⚠️ / ❌  — notes:
+   → which stream: CE build / custom ops?
+   → could you see the project + a Document in Linear at the end?
+Restart instructions clear?           ✅ / ⚠️ / ❌  — notes:
+Total time:
+Biggest sticking point:
+```
+
+*This block is here only for Lee's dogfood pass. Once his feedback is folded in, delete everything between the UAT-SETUP-REVIEW markers before resharing the README more widely.*
+
+<!-- END UAT-SETUP-REVIEW -->
+
 ## Setup (one-time)
 
 > **What "restart Claude Code" means — read this first.** Setup requires restarting Claude Code **twice**, and a half-restart silently fails (the new skill/MCP just never appears). "Restart" means **fully quit and reopen the app** — not `/clear`, not a new chat, not a new terminal session. On the desktop app: quit it entirely (Cmd-Q / right-click the dock or tray icon → Quit), then reopen. In a terminal: exit the `claude` process completely, then start it again. If the skill still doesn't show up after a clean quit-and-reopen, **reboot the machine** and reopen — that's the nuclear option, rarely needed. **When to restart: once after step 2 (loads the `ce-*` skills) and once after step 3 (loads `/linear-project`).** Don't skip either.
