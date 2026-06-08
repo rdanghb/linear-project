@@ -48,9 +48,14 @@ issues:                          # per-stage tracker issue id, assigned to the s
   brainstorm: <issue-id|null>    # drives milestone progress; skill moves it to Done on stage completion.
   plan: <issue-id|null>
   work: <issue-id|null>
-  ai_review: <issue-id|null>
+  ai_review_claude: <issue-id|null>  # AI Review carries TWO trackers (50% granularity): Claude slot...
+  ai_review_codex: <issue-id|null>   # ...and Codex slot. Both must be Done for AI Review to reach 100%.
   human_review: <issue-id|null>
-  ce: <issue-id|null>
+  # ce: NO tracker — CE is the ongoing milestone, never reaches 100%.
+  # Each tracker also carries a `linear-project:<slot>` label (slot = key with _/. → -, e.g.
+  # ai_review_claude → linear-project:ai-review-claude) as a FALLBACK reconcile key; the
+  # cached id above is primary. Labels are team-scoped (not unique across the team), so
+  # list_issues is ALWAYS hard-filtered by project id — never resolve a tracker by label alone.
 documents:                       # per-stage pushed Documents (authoritative match keys)
   # id/pushed_at/content_hash describe the FULL markdown Document (source of truth).
   # summary_id/summary_pushed_at describe the plain-language summary Document (primary, reader-facing).
@@ -65,7 +70,13 @@ The per-stage **milestone ids and document ids are the authoritative match keys*
 
 **Why two Documents per stage (CE).** Linear is the source of truth for *legibility* to teammates and stakeholders who don't live in the terminal — that is the skill's adoption goal. A wall of technical plan markdown pasted into a Linear Document is not legible to that audience. So each stage pushes a **plain-language summary Document as the primary, reader-facing artifact** and the **full markdown as a second Document** the summary links to for technical depth. The milestone synopsis points at the summary. `content_hash` stays on the **full** Document (the source of truth); the summary is **regenerated from the full artifact whenever the full Document changes** (Step 5/6), so it never drifts from the content it summarizes.
 
-**Why a tracker issue per stage (CE).** A Linear milestone has no status of its own — its progress bar is computed purely from the completion of issues assigned to it. A milestone with zero issues reads **0% / no status forever**, even after its artifact is pushed; that is the gap a Documents-only project leaves. So the CE scaffold creates exactly **one tracker issue per stage, assigned to that stage's milestone**, and the skill moves that issue to a **Done**-type state the moment it completes the stage (artifact pushed for Brainstorm/Plan). The issue is the progress-bearing, comment-able, assignable unit; the milestone is the checkpoint it rolls up into; the Documents are the artifact. `issues.<stage>` is the authoritative match key for that issue, exactly as `milestones.<stage>` is for the milestone. **CE-only** — custom-mode milestones are owner-managed execution phases and carry no tracker issue (Step C.6).
+**Why a tracker issue per milestone (CE).** A Linear milestone has no status of its own — its progress bar is computed purely from the completion of issues assigned to it. A milestone with zero issues reads **0% / no status forever**, even after its artifact is pushed; that is the gap a Documents-only project leaves. So the CE scaffold backs each progress-bearing milestone with a skill-managed **tracker issue** assigned to it. The issue is the progress-bearing, comment-able, assignable unit; the milestone is the checkpoint it rolls up into; the Documents are the artifact. Per-milestone tracker count:
+
+- **Brainstorm, Plan, Work, Human Review** → **1 tracker** each.
+- **AI Review** → **2 trackers** (a Claude-review slot + a Codex-review slot), so the milestone reads an honest **50%** when one of the two is captured.
+- **CE** → **0 trackers** (ongoing milestone, never reaches 100%).
+
+The skill **auto-completes only the trackers whose artifact-push *is* their done-signal — Brainstorm and Plan.** Work, both AI-Review trackers, and Human Review are created open for a human to close. `issues.<slot>` (cached id) is the authoritative match key; the `linear-project:<slot>` label is a fallback. **CE-only** — custom-mode milestones are owner-managed execution phases and carry no tracker issue (Step C.6).
 
 ### Custom shape (`mode: custom` — user-defined ops milestones)
 
@@ -95,7 +106,7 @@ In custom mode the **ordered `milestones` list preserves the owner's phase order
 **Schema is v1.3 and backward-compatible.** `issues` (the per-stage tracker-issue block, CE only) is new in v1.3; `mode` is from v1.2; `content_hash` (per document), `summary_id` / `summary_pushed_at` (per document), and `previous_projects` (top-level) are from v1.1. **Absent fields default to null/empty/ce:**
 - A missing `mode` is treated as `ce` — an existing v1/v1.1 config (including the current dogfood `.linear-project.yaml`) keeps working unchanged with no `mode` key.
 - A missing `content_hash` is "never hashed"; a missing `summary_id` is "summary never pushed" (CE only); a missing `previous_projects` is `[]`.
-- A missing or partial `issues` block is "tracker issues never created" — the next mutating run's Step 4b scaffold heals it (creates the missing per-stage issues and back-fills their ids), exactly as the milestone guard heals a half-built spine. A pre-v1.3 CE project (Documents + milestones, no issues) is upgraded in place on its next run; no migration step is required.
+- A missing or partial `issues` block is "tracker issues never created" — the next mutating run's Step 4b scaffold heals it (creates the missing per-milestone issues, back-fills their ids and labels). Crucially, for a stage whose artifact was **already pushed** before the upgrade (`documents.<stage>.pushed_at` set) it **migration-seeds the tracker already-completed** (Step 4b), so a pre-v1.3 CE project (Documents + milestones, no issues) shows correct progress immediately on its next run — the milestone does NOT sit at 0% waiting for a re-push. No manual migration step.
 
 `content_hash` powers change detection (Step 6) and same-shape skip (Step 5). `summary_id` (CE only) tracks the plain-language summary Document so re-runs update it in place rather than duplicating it (Step 5). `previous_projects` is **write-mostly**: it is populated by v2 create (Step 6) and dead-project recreate (Step 3/Errors) and read by nothing beyond preserving the prior mapping — it earns its keep as a non-destructive record of superseded projects, not as a feature. The single active `linear_project_id` + `milestones` + `documents` block remains the "current project" pointer in both shapes.
 
@@ -238,7 +249,7 @@ h. **Authz boundary on adopted ids:** being able to *read* an adopted project do
 
 ### 4. Milestone + tracker-issue scaffold (idempotent)
 
-Create the fixed CE spine, in order: **Brainstorm, Plan, Work, AI Review, Human Review, CE.** The canonical list, with each stage's done-signal, lives in `references/milestones.md` — read it as the single source of truth for names, order, and done-signal text. Step 4 creates the six **milestones** (4a); Step 4b then creates the six **tracker issues**, one per stage, each assigned to its milestone.
+Create the fixed CE spine, in order: **Brainstorm, Plan, Work, AI Review, Human Review, CE.** The canonical list, with each stage's done-signal, lives in `references/milestones.md` — read it as the single source of truth for names, order, and done-signal text. Step 4 creates the six **milestones** (4a); Step 4b then creates the **tracker issues** that back them — one each for Brainstorm, Plan, Work, and Human Review; **two** for AI Review (a Claude slot + a Codex slot); **none** for CE (six trackers total) — each assigned to its milestone.
 
 **Mode guard (D2 — required before scaffolding):** this scaffold is CE-only. If the project's `linear-project-mode` Brief marker says `custom` (or config `mode` is `custom`), **refuse to run** and fail loud — never impose the six-milestone spine on a custom ops project. This guards the lost-config fresh-clone case where mode is read from the Brief marker. (Symmetric with Step C.6's reverse-guard refusing a `mode: ce` project.)
 
@@ -258,29 +269,32 @@ d. Each milestone's description stub states its **done-signal**. **`references/m
 
 The read-then-create guard — not the MCP — is what enforces the six-milestone spine. Re-running the scaffold on an existing project must not duplicate milestones.
 
-#### 4b. Per-stage tracker issues (CE only)
+#### 4b. Per-milestone tracker issues (CE only)
 
-After the six milestones exist, create **one tracker issue per stage, assigned to that stage's milestone** — the progress-bearing unit (see "Why a tracker issue per stage"). This runs every CE run, immediately after 4a, and is what upgrades a pre-v1.3 project (Documents + milestones, no issues) in place.
+After the six milestones exist, create the **tracker issues** that back them — the progress-bearing units (see "Why a tracker issue per milestone"). The **slots** are: `brainstorm`, `plan`, `work`, `ai_review_claude`, `ai_review_codex`, `human_review` — i.e. one each for Brainstorm/Plan/Work/Human Review, **two** for AI Review, **none for CE** (CE is the ongoing milestone, never 100%). This runs every CE run, immediately after 4a, and is what upgrades a pre-v1.3 project (Documents + milestones, no issues) in place.
 
 **Idempotent read-then-create guard** (required — `save_issue` does NOT dedupe; a second create makes a second issue):
 
-a. Read existing issues first: `list_issues(project = <project-id>)` (`get_project` does not return issues — read them separately). Build the set of stage issues already present, matching by cached `issues.<stage>` id first, then by title prefix `{Stage} —` among issues assigned to that stage's milestone.
-b. For each of the six stages, in order: create the issue only if absent.
+a. Read existing issues first: `list_issues(project = <project-id>)`. **Hard-filter by project id — always.** `get_project` does not return issues, so read them separately; and issue *labels are team-scoped* (every project in the team has a `linear-project:brainstorm` issue), so a label match is **never** unique across the team. Build the set of present trackers by matching, in priority order: (1) cached `issues.<slot>` **id** (primary key), (2) the `linear-project:<slot>` **label** among issues *in this project* (fallback), (3) title prefix `{Stage} —` on the slot's milestone (last resort). Also `list_issue_labels(team)` so step b knows which labels already exist.
+b. For each slot above (skip `ce`), in order: create the tracker only if absent.
+   - **Ensure the marker label exists:** the label is `linear-project:<slot-slug>`, where the slug maps `_` and `.` → `-` (e.g. `ai_review_claude` → `linear-project:ai-review-claude`). If `list_issue_labels` didn't return it, `create_issue_label(team, name)` first (team-level, idempotent), then attach it to the issue.
+   - **Migration-seed vs open (the load-bearing rule):** for an **artifact-bearing slot** (`brainstorm`, `plan`) whose Document was **already pushed before this run** (`documents.<stage>.pushed_at` is set) but which has no tracker yet, create the tracker **already in the team's Done state** (migration-seed completed) so the milestone reflects reality immediately — this is what stops a freshly-upgraded pre-v1.3 project from sitting at 0%. For every other case (Work, both AI-Review slots, Human Review, or an artifact-bearing slot not yet pushed), create the tracker **open** (do not set `state`; let the team default apply). Adopting an existing issue by id **never** mutates its state.
    ```
    save_issue(
      team        = <team-id>,
      project     = <project-id>,
-     milestone   = <milestones.<stage>>,     # assigns the issue to the stage milestone — this is what makes progress roll up
-     title       = "{Stage} — {Project Name}",
-     description  = <the stage's done-signal stub from references/milestones.md>,
+     milestone   = <the slot's milestone id>,   # assigns the issue to its milestone — this is what makes progress roll up
+     title       = "{Stage} — {Project Name}",  # AI-Review slots: "AI Review (Claude) — …" / "AI Review (Codex) — …"
+     description  = <the slot's done-signal stub from references/milestones.md>,
+     labels       = ["linear-project:<slot-slug>"],
+     state        = <Done-state-id ONLY when migration-seeding an already-pushed artifact slot; omit otherwise>,
    )
    ```
-   Do **not** set `state` on create — let the team default apply (new stages legitimately sit in the team's default/Backlog state until their turn). The Step 5c transition is the only thing that moves an issue to Done.
-c. **Incremental writeback (required):** capture each returned issue id into `.linear-project.yaml` under `issues.<stage>` **immediately after each successful `save_issue`** (parity with 4a) — an interruption never orphans a created issue.
+c. **Incremental writeback (required):** capture each returned issue id into `.linear-project.yaml` under `issues.<slot>` **immediately after each successful `save_issue`** (parity with 4a) — an interruption never orphans a created issue.
 d. **Continue-on-error / transient-vs-terminal:** identical to 4a (timeout/429/5xx → bounded retry; 401/403/4xx → fail loud; record successes, surface failures, let the next run heal the rest).
-e. **Divergence heal (mutating runs):** a cached `issues.<stage>` id that no longer resolves in Linear (issue deleted in the UI) → recreate it and re-cache the new id. An issue matching `{Stage} —` on the milestone with no cached id (created out-of-band) → adopt its id into the slot. Never duplicate.
+e. **Divergence heal (mutating runs):** a cached `issues.<slot>` id that no longer resolves in Linear (deleted in the UI) → recreate it (re-applying the migration-seed rule if its artifact is already pushed) and re-cache the new id. A `linear-project:<slot>`-labelled issue **in this project** with no cached id (created out-of-band) → adopt its id into the slot. Never duplicate, and never adopt across the team on label alone — the project filter is mandatory.
 
-The read-then-create guard — not the MCP — enforces one issue per stage. Re-running must not duplicate issues.
+The read-then-create guard — not the MCP — enforces one tracker per slot. Re-running must not duplicate issues.
 
 ### 5. Artifact push engine + state inspection
 
@@ -295,9 +309,9 @@ Each push writes **two Documents** — the **full markdown** (source of truth) a
    - Else if a Document matching the target title prefix exists in Linear but the config id-slot is empty (out-of-band create, e.g. native-template path) → adopt its id into the slot, then update by id; do not create.
    - Else (neither config nor Linear has a match) → create with `save_document(project = <project-id>, title = <title>, content = <content>)`.
 
-   Capture the returned id (plus `pushed_at`, plus a normalized `content_hash` for slots that carry one) into config — **only after** the read-back rule passes (non-null id, non-empty content; Step 3). Re-running must **never** create a duplicate — this mirrors the Step 4 milestone guard, and applies to the explicit `--push-*` / `--repush` flags AND the bare-run push, not only the smart default. This guard is genuinely mode-agnostic: the CE path invokes it twice per stage (full, then summary) and adds a.2 + b on top; the custom path invokes it once per slot and adds neither.
+   Capture the returned **id** into config as soon as the read-back rule passes (non-null id, non-empty content; Step 3) — recording the id immediately means a retry updates by id rather than duplicating. **When `pushed_at` / normalized `content_hash` are recorded depends on the caller:** the **custom** path records them right here (it has no downstream completion step); the **CE** path **defers** them until *after* the Step 5c tracker auto-complete succeeds (self-heal ordering — see 5c). Re-running must **never** create a duplicate — this mirrors the Step 4 milestone guard, and applies to the explicit `--push-*` / `--repush` flags AND the bare-run push, not only the smart default. This guard is genuinely mode-agnostic: the CE path invokes it twice per stage (full, then summary) and adds a.2 + b + c on top; the custom path invokes it once per slot and adds none.
 
-**a.1 — Full Document.** Invoke the single-Document push guard with **id-slot** `documents.<stage>.id` and **title** `{Stage} (full) — {Project Name}`, content = the stage's git markdown. Record id + `pushed_at` + normalized `content_hash` (Step 6, Decision 4) under `documents.<stage>`.
+**a.1 — Full Document.** Invoke the single-Document push guard with **id-slot** `documents.<stage>.id` and **title** `{Stage} (full) — {Project Name}`, content = the stage's git markdown. Record the returned **`id` immediately** under `documents.<stage>` (so a retry updates by id, never duplicates). **Defer `pushed_at` + normalized `content_hash`** — they are written only after Step 5c's tracker auto-complete succeeds (see c).
 
 **a.2 — Summary Document.** Generate a **plain-language summary** of the stage artifact — a "what we did and why, in simpler terms" recap for readers who don't live in the terminal (no implementation jargon, no file paths; a few short paragraphs or bullets). The skill (the agent at push time) generates this from the full artifact. End the summary with a link to the full Document from a.1 (e.g. `Full detail: [{Stage} (full) — {Project Name}](<full-doc-url>)`). Then invoke the same single-Document push guard with **id-slot** `documents.<stage>.summary_id` and **title** `{Stage} — {Project Name}` (the summary prefix; not `{Stage} (full) —`), content = the summary. Record the returned id + `summary_pushed_at`. The summary has **no** separate `content_hash` — it is derived from the full Document, whose hash governs regeneration (Step 6).
 
@@ -307,11 +321,13 @@ b. **Milestone synopsis points at the summary, not the full Document — and pre
    ```
    The done-signal stays first so the milestone remains self-documenting about what "done" means; the synopsis + links sit below it as evidence the bar is met.
 
-c. **Stage-completion transition — move the tracker issue to Done (CE only).** A successful artifact push *satisfies the stage's done-signal* ("artifact pushed as a Document"). The moment it does, advance that stage's tracker issue to a **Done**-type state so the milestone progress reflects reality instead of sitting at 0% / Backlog:
-   1. Resolve the stage's issue id from `issues.<stage>`. If it is null or no longer resolves in Linear, **heal-create it first** via the Step 4b guard (a push must never silently skip the transition just because the issue was missing).
-   2. Discover the team's Done state: `list_issue_statuses(team = <team-id>)` → pick the state whose `type` is `completed` (prefer the one named `Done`; if several `completed`-type states exist, take the first). Do not hardcode a state id — state ids are per-team.
-   3. `save_issue(id = <issues.<stage>>, state = <done-state-id>)`. Idempotent: if the issue is already in a `completed`-type state, no-op.
-   This is the **only** automatic state move the skill makes, and it fires **only for the stages the skill itself completes — Brainstorm and Plan on push.** Work, AI Review, and Human Review are completed by humans, who move those issues themselves; CE is the ongoing milestone and is never auto-moved to Done. The move is an **outbound write the skill drives** (it is *asserting* "I just finished this stage"), not an import of Linear lifecycle state — so it is consistent with "reconcile reads existence, never lifecycle." Under `--dry-run`, print `would: move {Stage} issue → Done` and write nothing. Under `--status`, never fire (read-only).
+c. **Stage-completion transition — move the tracker issue to Done, then commit the push sentinel (CE only).** A successful artifact push *satisfies the stage's done-signal* ("artifact pushed as a Document"). This fires **only for the two artifact-bearing stages the skill itself completes — Brainstorm and Plan.** (Work, both AI-Review slots, and Human Review are completed by humans; CE never auto-completes.) Strict ordering — this is what makes the push self-heal if it dies between body and tracker:
+   1. Resolve the stage's tracker id from `issues.<stage>` (`brainstorm`/`plan`). If null or no longer resolving in Linear, **heal-create it first** via the Step 4b guard — a push must never skip the transition just because the tracker was missing.
+   2. Discover the team's Done state: `list_issue_statuses(team = <team-id>)` → pick the `type: completed` state (prefer the one named `Done`; if several, take the first). Never hardcode — state ids are per-team.
+   3. `save_issue(id = <issues.<stage>>, state = <done-state-id>)`. Idempotent: a no-op if already in a `completed`-type state.
+   4. **Only after step 3 returns success, record `pushed_at` + normalized `content_hash`** for `documents.<stage>` (the deferred writes from a.1). The `pushed_at` sentinel is the "this stage is fully done (body pushed AND tracker closed)" flag — and the first-push-vs-re-push decision (Step 6) keys off it. So if the body pushed but step 3 failed, `pushed_at` stays null, and the next run treats the stage as not-yet-complete, re-pushes (idempotent update-by-id) and re-completes — **self-heal, no duplicate.**
+
+   **Never cache completion state.** Tracker completion is read **live** (`list_issues`) only for `--status` / divergence reporting; it is never cached and never drives the auto-complete decision (that keys solely off the cached `pushed_at` sentinel above). The move is an **outbound write the skill drives** (asserting "I just finished this stage"), not an import of Linear lifecycle state — consistent with "reconcile reads existence, never lifecycle." Under `--dry-run`, print `would: move {Stage} tracker → Done` and write nothing. Under `--status`, never fire (read-only).
 
 **State inspection** (drives `--status` and the smart default):
 
@@ -321,14 +337,14 @@ c. **Stage-completion transition — move the tracker issue to Done (CE only).**
 
 **`--status` is strictly read-only and drift-aware (required):** it MUST run **Reconcile state** (`--status` row — `get_project(includeMilestones, includeResources)`) and report state **against live Linear**, not solely from cached `pushed_at`. It flags divergence read-only and **writes nothing** — no recreate, no adopt, no config write. Healing happens only on a mutating run, never under `--status`.
 
-- **`mode: ce`** — report each of the six stages; check the full Document (`documents.<stage>.id`), the summary (`summary_id`), and the **tracker issue** (`issues.<stage>`, via `list_issues`) against live Linear, plus the issue's current state. A stage missing any of these, or whose artifact is pushed but whose tracker issue is still un-Done, is divergent. Example lines: `Plan — summary present, but full Document MISSING in Linear (deleted in UI). Run /linear-project to heal.` / `Brainstorm — artifact pushed but tracker issue REVOPS-43 still in Backlog (expected Done). Run /linear-project to heal.`
+- **`mode: ce`** — report each of the six stages; check the full Document (`documents.<stage>.id`), the summary (`summary_id`), and the **tracker(s)** (`issues.<slot>`, via project-filtered `list_issues`) against live Linear, plus each tracker's live state. AI Review has **two** trackers (`ai_review_claude` + `ai_review_codex`) — report it as `n/2` (e.g. `AI Review — 1/2 (Claude Done · Codex open)`). A stage missing any of these, or an artifact-bearing stage that's pushed but whose tracker is still un-Done, is divergent. Example lines: `Plan — summary present, but full Document MISSING in Linear (deleted in UI). Run /linear-project to heal.` / `Brainstorm — artifact pushed but tracker still in Backlog (expected Done). Run /linear-project to heal.`
 - **`mode: custom`** — report the **user-defined milestones** (from the ordered `milestones` list) and the **Discovery / Plan single Documents** (`documents.discovery.id` / `documents.plan.id`) against live Linear. There is no summary to check (single Document per slot). A milestone in config but missing in Linear, or a Document id that no longer resolves, is divergent. Example: `Discovery — cached as pushed but MISSING in Linear (deleted in UI). Run /linear-project to heal.`
 
 **Config ↔ Linear divergence reconciliation** (Linear is authoritative for existence; applies on a **mutating run**, never under `--status`):
 
 - Config has a full-doc id (`documents.<stage>.id`) or `summary_id` but it's **missing in Linear** (deleted) → recreate that Document, re-cache the new id. The summary recreate regenerates from the full artifact and re-links to the full Document.
 - A `{Stage} (full) —` or `{Stage} —` Document exists in Linear but is **not in config** (created out-of-band, e.g. native-template path) → adopt its id into the matching slot (`id` or `summary_id`) (heal; do not duplicate).
-- Config has an `issues.<stage>` id but it's **missing in Linear** (deleted) → recreate the tracker issue via the Step 4b guard, re-cache the new id, and if that stage's artifact is already pushed, re-apply the Step 5c Done transition. A `{Stage} —`-titled issue on the stage milestone with **no cached id** → adopt its id into `issues.<stage>` (heal; do not duplicate).
+- Config has an `issues.<slot>` id but it's **missing in Linear** (deleted) → recreate the tracker via the Step 4b guard (which re-seeds it **completed** if its artifact is already pushed, per the migration-seed rule), re-cache the new id. A `linear-project:<slot>`-labelled issue **in this project** with **no cached id** → adopt its id into `issues.<slot>` (heal; do not duplicate). Never resolve a tracker by label across the team — the project filter is mandatory.
 
 **`--repush [stage]` (mode-aware validation — D7):** first **validate `[stage]` against the project's actual `mode`**:
    - **`mode: ce`** → valid values `{brainstorm, plan}`.
@@ -406,15 +422,15 @@ Print to the user. **The template branches on `mode`** — CE renders the fixed 
 Linear project — {YYYY-MM-DD HH:MM}
   Project:        {name} → {url}
   Milestones:     {N}/6 present {(created M new) if any}
-  Issues:         {N}/6 tracker issues present {(created M new) if any}
+  Trackers:       {N}/6 tracker issues present {(created M new) if any}
   Pushed:         {stages pushed this run, with Document links}
-  Status:         {per stage: artifact state · tracker-issue state}
-    Brainstorm    {pushed <date> | empty} · issue {Done | Backlog | …}
-    Plan          {pushed <date> | empty} · issue {Done | Backlog | …}
-    Work          {manual % | not started} · issue {state}
-    AI Review     {Claude: captured/pending · Codex: captured/pending} · issue {state}
-    Human Review  {UAT signoff: yes/pending} · issue {state}
-    CE            {ongoing — {n} entries} · issue {state}
+  Status:         {per stage: artifact state · tracker state}
+    Brainstorm    {pushed <date> | empty} · tracker {Done | Backlog | …}
+    Plan          {pushed <date> | empty} · tracker {Done | Backlog | …}
+    Work          {manual % | not started} · tracker {state}
+    AI Review     {Claude: captured/pending · Codex: captured/pending} · trackers {n/2}
+    Human Review  {UAT signoff: yes/pending} · tracker {state}
+    CE            {ongoing — {n} entries} · (no tracker)
 
 Config: .linear-project.yaml ({created | updated})
 ```
@@ -472,9 +488,11 @@ Verified tools used by this skill:
 - `save_project` — create-or-update by `id`. Whole project page in one call: `name`, `summary` (≤255), `description` (markdown Brief), `priority` (0–4), `startDate`/`targetDate`, `addTeams`. **No project-link / resource-create field** — the repo URL lives in the Brief.
 - `save_milestone` — create-or-update; `id` accepts a milestone name or ID. `project` required. Does NOT dedupe by name (see Step 4 guard).
 - `save_document` — create-or-update by `id`; on create pass `title` + a single parent (`project`). Backs `--repush`.
-- `save_issue` — create-or-update by `id`. On create pass `title` + `team` (required) + `project` + `milestone` (assigns the issue to the stage milestone — this is what makes progress roll up). Use `state` (a state id from `list_issue_statuses`) to move an issue to Done (Step 5c). Does NOT dedupe — the Step 4b guard enforces one issue per stage. `milestone` accepts a milestone name or id.
-- `list_issues` — read a project's tracker issues for the Step 4b / Step 5c / `--status` reconcile (`get_project` does not return issues). Scope with `project = <project-id>`.
-- `list_issue_statuses` — list a team's workflow states; Step 5c picks the `type: completed` state (the team's "Done"). State ids are per-team — always discover, never hardcode.
+- `save_issue` — create-or-update by `id`. On create pass `title` + `team` (required) + `project` + `milestone` (assigns the tracker to its milestone — this is what makes progress roll up) + `labels` (the `linear-project:<slot>` marker). Use `state` to migration-seed a tracker completed (Step 4b) or to move it to Done (Step 5c). Does NOT dedupe — the Step 4b guard enforces one tracker per slot. `milestone` accepts a milestone name or id.
+- `list_issues` — read a project's tracker issues for the Step 4b / Step 5c / `--status` reconcile (`get_project` does not return issues). **Always scope with `project = <project-id>`** — issue labels are team-scoped, so a label match is not unique across the team.
+- `list_issue_statuses` — list a team's workflow states; pick the `type: completed` state (the team's "Done") for migration-seed (4b) and the Done transition (5c). State ids are per-team — always discover, never hardcode.
+- `list_issue_labels` / `create_issue_label` — read the team's labels and create the `linear-project:<slot>` marker label if absent (Step 4b). Labels are team-level and idempotent by name.
+- `get_issue` — read a single tracker's live state for `--status` / divergence reporting (completion is read live, never cached — Step 5c).
 - `get_project` — `includeMilestones: true` (spine verification + idempotency read), `includeResources: true` (pushed-state detection). **All milestone reads — including single-milestone reads — go through `get_project(includeMilestones: true)`. There is no `get_milestone` on the verified surface; do not call it. Issues are NOT returned by `get_project` — read them via `list_issues`.**
 - `list_projects` — pre-create adoption query (Step 3 d.1), scoped to `team_id`.
 
