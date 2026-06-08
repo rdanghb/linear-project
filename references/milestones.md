@@ -26,6 +26,18 @@ Each milestone is created with a short description that states its done-signal, 
 - **Human Review** — "Done on stakeholder UAT signoff. Record who signed off and when."
 - **CE** — "Ongoing milestone — never closed. Fed post-launch and after each bug triaged via `/ce-compound`. Links accumulate here over the project's life."
 
+## Tracker issue per milestone (CE)
+
+Each milestone also carries exactly one **tracker issue** assigned to it (SKILL.md Step 4b). This is what gives a stage a real Backlog / In Progress / Done state and what drives the milestone's progress bar — a Linear milestone has no status of its own, and one with zero issues sits at 0% forever. The issue's description **reuses the same done-signal stub above**, so the milestone and its issue stay consistent (single source of truth).
+
+When the skill moves a tracker issue to **Done** (SKILL.md Step 5c):
+
+- **Brainstorm / Plan** — moved to Done **automatically** when the skill pushes the artifact (the push satisfies the done-signal).
+- **Work / AI Review / Human Review** — **not** auto-completed; a human moves the issue when the manual done-signal is met (100% work, both reviews captured, UAT signoff).
+- **CE** — never moved to Done; it is the ongoing milestone.
+
+The Done state is discovered per team via `list_issue_statuses` (the `completed`-type state) — never hardcoded.
+
 ## Why these signals differ
 
 The six stages do not share one definition of "done" — that is the point of stating each one explicitly:
