@@ -2,6 +2,8 @@
 
 Turn a Compound Engineering build — or an ad hoc ops project — into a fully-formed Linear project. The RevOps team's standard, repeatable way to run work in Linear.
 
+> **This repo is the skill's source — not a project you run the skill against.** Install it once (Setup below), then run `/linear-project` from **your own** project repos. The skill writes its per-repo state to a `.linear-project.yaml` in whatever directory you run it from; that file is gitignored here and is never committed to this repo, so your projects never touch this one. (If you ever do run `/linear-project` from inside this clone, it'll just drop a local, ignored config — no harm — but that's not the intended use.)
+
 ## Two modes
 
 On a fresh project the skill asks **one question first**: is this a **standard CE build** or a **custom-milestone ops project**?
@@ -25,47 +27,6 @@ The mode is chosen **once, at create time**, and is fixed for the life of the pr
 - **Claude Code is already installed.** This README does not cover installing Claude Code itself.
 - A Linear account with access to the **RevOps** team (or whichever team will hold your CE projects).
 
-<!-- BEGIN UAT-SETUP-REVIEW — temporary dogfood block for Lee. Remove this whole section (between the UAT-SETUP-REVIEW markers) once Lee's feedback is folded in. -->
-
-## 📋 UAT setup review (dogfood — Lee)
-
-**Lee — you're the second person to run this setup, and the goal is the same as the build itself: a clean, legible run for whoever comes next.** Justin did the first pass and caught two things, both already fixed in the steps below:
-
-- **"Restart" was ambiguous** — it now means *fully quit and reopen the app* (not `/clear`), there are **two** restarts, and there's a verification that `/linear-project` actually appears. See the callout at the top of Setup.
-- **Setup used to stop at "installed"** — it now drives you all the way to **pushing your first real project into Linear** (Step 4), because installing the skill isn't the finish line.
-
-So your run should be smoother than the cold first pass. **Your job:** confirm those two fixes actually land for you, and catch anything *new* that still trips you up. Treat anything that confuses you, breaks, or makes you guess as a bug in the doc — not a failure on your part.
-
-**As you go through "Setup (one-time)" below, please note:**
-
-- **Any step that was unclear** — wording you had to re-read, a term you didn't know, a choice you weren't sure how to make.
-- **Anything that errored or didn't match the doc** — exact command, exact error text, expected vs. actual.
-- **Anything missing** — a step you had to figure out yourself that isn't written down (a permission you had to request, a tool you had to install first).
-- **The two friction points Justin's pass targeted** — did the **restart** instructions read clearly, and did you make it past install all the way to a **live project in Linear**? If either still snagged, that's the most valuable note you can give.
-- **The OAuth / first-run moments** — the Linear MCP browser auth (Step 1) and the team-discovery + project-kind prompts (Step 4) are the likeliest remaining friction.
-- **How long it took** and where you got stuck longest.
-
-**Where to send feedback:** DM Rich directly, or drop notes in our RevOps Slack channel. Raw and messy is fine — a screenshot of an error beats a polished writeup. Even "everything worked, no notes" is useful signal.
-
-**Quick log template (copy/paste into your feedback):**
-
-```
-Step 1 (Linear MCP + OAuth):          ✅ / ⚠️ / ❌  — notes:
-Step 2 (CE plugin + Restart #1):      ✅ / ⚠️ / ❌  — notes:
-Step 3 (clone skill + Restart #2):    ✅ / ⚠️ / ❌  — notes:
-   → did `/linear-project` show up after the restart?
-Step 4 (first run → live project):    ✅ / ⚠️ / ❌  — notes:
-   → which stream: CE build / custom ops?
-   → could you see the project + a Document in Linear at the end?
-Restart instructions clear?           ✅ / ⚠️ / ❌  — notes:
-Total time:
-Biggest sticking point:
-```
-
-*This block is here only for Lee's dogfood pass. Once his feedback is folded in, delete everything between the UAT-SETUP-REVIEW markers before resharing the README more widely.*
-
-<!-- END UAT-SETUP-REVIEW -->
-
 ## Setup (one-time)
 
 > **What "restart Claude Code" means — read this first.** Setup requires restarting Claude Code **twice**, and a half-restart silently fails (the new skill/MCP just never appears). "Restart" means **fully quit and reopen the app** — not `/clear`, not a new chat, not a new terminal session. On the desktop app: quit it entirely (Cmd-Q / right-click the dock or tray icon → Quit), then reopen. In a terminal: exit the `claude` process completely, then start it again. If the skill still doesn't show up after a clean quit-and-reopen, **reboot the machine** and reopen — that's the nuclear option, rarely needed. **When to restart: once after step 2 (loads the `ce-*` skills) and once after step 3 (loads `/linear-project`).** Don't skip either.
@@ -80,7 +41,7 @@ What Claude does vs. what you do:
 
 | Step | Who | Why |
 |------|-----|-----|
-| `claude mcp add … linear-server …` | **Claude** (shell) | Ordinary shell command |
+| `claude mcp add --scope user … linear-server …` | **Claude** (shell) | Ordinary shell command (`--scope user` so the MCP works from every repo) |
 | Authorize Linear in the browser | **You** | OAuth click — opens after first MCP connect |
 | `/plugin marketplace add …` + `/plugin install …` | **You** | Slash commands typed into the Claude Code prompt; Claude can't fire its own harness commands |
 | **Restart #1** — quit & reopen Claude Code (loads `ce-*`) | **You** | Claude can't restart its own host process; skills only load on a fresh start |
@@ -95,8 +56,10 @@ Prefer to do it by hand? The four manual steps below are the canonical reference
 ### 1. Install the Linear MCP and complete OAuth
 
 ```bash
-claude mcp add --transport http linear-server https://mcp.linear.app/mcp
+claude mcp add --transport http --scope user linear-server https://mcp.linear.app/mcp
 ```
+
+`--scope user` is important: it registers the MCP for **all** your repos, not just the directory you run this command in. You'll use `/linear-project` from many different project repos, so the Linear MCP has to be available everywhere — without `--scope user` it's registered for the current directory only, and the skill fails with "Linear MCP not available" the moment you run it elsewhere.
 
 The first time the MCP connects, a browser OAuth flow opens — authorize it. If you later see auth errors, re-run the command above and re-authenticate.
 
@@ -123,7 +86,7 @@ git clone https://github.com/rdanghb/linear-project.git ~/.claude/skills/linear-
 
 ### 4. Create your first project (don't stop at install)
 
-**Installing the skill is not the finish line.** You're only set up once you've pushed a real, live project into Linear. Do this now, while you're here — it's the dogfood that proves the whole loop works end-to-end, and it's the same flow you'll use every time after. Pick whichever of the two streams matches what you're actually working on:
+**Installing the skill is not the finish line.** You're only set up once you've pushed a real, live project into Linear. Do this now, while you're here — it proves the whole loop works end-to-end, and it's the same flow you'll use every time after. Pick whichever of the two streams matches what you're actually working on:
 
 **Stream A — CE build.** From inside a repo that has a CE brainstorm (`docs/brainstorms/*-requirements.md`):
 

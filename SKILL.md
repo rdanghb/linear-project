@@ -448,7 +448,7 @@ In `--dry-run`, prefix every write line with `would:` and write nothing.
 ## Errors
 
 - **Transient MCP error** (timeout, 429, 5xx) → retry the failed call up to a small bounded N (**≤3**) with exponential backoff before giving up. Only transient classes are retried.
-- **401 (auth expired)** → fail loud with the re-auth hint: "Re-run `claude mcp add --transport http linear-server https://mcp.linear.app/mcp` and re-authenticate in the browser, then re-run /linear-project." Never silently no-op. **Do not retry.**
+- **401 (auth expired)** → fail loud with the re-auth hint: "Re-run `claude mcp add --transport http --scope user linear-server https://mcp.linear.app/mcp` and re-authenticate in the browser, then re-run /linear-project." Never silently no-op. **Do not retry.**
 - **403 (forbidden / no write access)** → fail loud with a permissions message ("the Linear token lacks write access to this project — check team membership / project access"). This is *not* a re-auth case (re-auth won't help) and is a realistic outcome of adopting a project (Step 3 h). **Do not retry, do not re-auth-prompt.**
 - **Other 4xx** → fail loud; never retry.
 - **Linear MCP unreachable at startup** → restart Claude Code (the MCP loads at startup) and re-authenticate if prompted.
@@ -465,7 +465,7 @@ In `--dry-run`, prefix every write line with `would:` and write nothing.
 
 ## MCP target
 
-`linear-server` — HTTP transport at `https://mcp.linear.app/mcp` (registered via `claude mcp add --transport http linear-server https://mcp.linear.app/mcp`). OAuth runs in the browser on first connection.
+`linear-server` — HTTP transport at `https://mcp.linear.app/mcp` (registered via `claude mcp add --transport http --scope user linear-server https://mcp.linear.app/mcp` — **user scope** so the MCP is available from every repo the skill runs in, not just the directory where it was first added). OAuth runs in the browser on first connection.
 
 Verified tools used by this skill:
 - `list_teams` — first-run discovery.
