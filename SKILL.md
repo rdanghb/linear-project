@@ -188,7 +188,7 @@ The missing-brainstorm stop lives **inside the CE branch** — it must not fire 
 |---|---|
 | 1. Dead-id guard (any mode) | **Dead-id guard first** (Step 3 / Errors: if `get_project` on the cached id returns not-found/archived, fail loud — confirm-to-clear, never silent recreate). |
 | 2. Read `mode` | Read `mode` from config, or — on a fresh clone with no local config — from the `linear-project-mode` Brief marker of the adopted project (the dead-id guard's `get_project` already fetched the Brief). |
-| 3a. `mode: ce` | **Re-run the Step 4 milestone scaffold + Step 4b issue scaffold** (both idempotent guards self-heal a half-built spine and back-fill missing tracker issues — this is what upgrades a pre-v1.3 project); inspect state (Step 5); push any not-yet-pushed Brainstorm or Plan artifact and advance its tracker issue to Done (Step 5c); report status (Step 7). |
+| 3a. `mode: ce` | **Re-run the Step 4 milestone scaffold + Step 4b issue scaffold** (both idempotent guards self-heal a half-built spine and back-fill missing tracker issues — this is what upgrades a pre-v1.3 project); inspect state (Step 5); push any not-yet-pushed Brainstorm or Plan artifact and advance its tracker issue to Done (Step 5c); run the **item classification prompt (Step 5d)** — fires whether or not an artifact was pushed this turn; report status (Step 7). |
 | 3b. `mode: custom` | Run the **custom reconcile/heal (Step C)**: ordered-list milestone guard + single project-level Discovery/Plan doc push. **Explicitly bypass the Step 4 six-milestone scaffold and the Step 5 two-doc push.** Report status (Step 7, custom variant). |
 
 The CE "Has project" branch runs the Step 4 scaffold **every time**, not only on create. Step 4's read-then-create guard makes this safe (no duplicates), and it is what heals a project whose milestone loop died partway (e.g. an OAuth lapse after 3 of 6 milestones).
@@ -329,6 +329,44 @@ c. **Stage-completion transition — move the tracker issue to Done, then commit
 
    **Never cache completion state.** Tracker completion is read **live** (`list_issues`) only for `--status` / divergence reporting; it is never cached and never drives the auto-complete decision (that keys solely off the cached `pushed_at` sentinel above). The move is an **outbound write the skill drives** (asserting "I just finished this stage"), not an import of Linear lifecycle state — consistent with "reconcile reads existence, never lifecycle." Under `--dry-run`, print `would: move {Stage} tracker → Done` and write nothing. Under `--status`, never fire (read-only).
 
+d. **Item classification prompt (CE mode only — fires after Brainstorm and Plan pushes, including `--push-brainstorm`/`--push-plan`, and on bare runs over an existing project).** Bug-fix release projects commonly carry a "Status by item" table in the project description (the Brief). The Classification column starts empty; stakeholders need it filled to report correctly. After Step 5c completes (or, on a bare run with no artifact to push, immediately after the Reconcile read), run this check:
+
+   **Detect.** Look for a markdown table in the project description that has **all four columns**: `Item`, `What`, `Status`, and `Classification`. If no such table exists, skip silently — this step is entirely optional and driven by the table's presence, not by project naming. The description is part of the `get_project` response already fetched during Reconcile; if it is absent from that response (some MCP response shapes omit the Brief), call `get_project` once more without additional flags to fetch the Brief before proceeding.
+
+   **Identify unclassified rows.** Scan the table for rows where the Classification cell is empty (blank, `—`, or whitespace only). If all rows are already classified, skip silently.
+
+   **AI pre-classification (runs before prompting the user).** For each unclassified row, reason holistically over the item's full "What" description and "Status" — do not keyword-match mechanically. Generate a suggested classification and a one-sentence rationale. Use these heuristics as guides:
+
+   - **Bug** — the "What" describes something that stopped working, regressed, or behaves contrary to the original design (e.g. "don't", "blank", "wrong", "missing", "resets unexpectedly"). Status "shipped" or "in review" is consistent with a confirmed fix, which reinforces Bug.
+   - **Feature Request** — the "What" describes new capability the product never had (e.g. "should surface", "add", "show", "support"). A status of "scoped" or "backlog" without a prior shipped state suggests this was never there to break.
+   - **Not a bug** — the "What" describes behavior that is intentional, a config issue, or a misunderstanding of the design. Lean here only when the evidence is clear. **When suggesting "Not a bug", the Rationale cell must include a short reason** (e.g. "expected behavior per design — workspace swap is intentional on mid-call reassignment") — this becomes the default reason if the user accepts the suggestion.
+   - **Unknown** — the available context is insufficient to classify with confidence. Default to this when uncertain; do not guess between Bug and Feature Request.
+
+   **Batch-suggestion prompt (one blocking question covering all unclassified rows).** Present the AI's suggestions as a table, then ask the user to confirm or flag overrides — rather than asking one item at a time. The example table must demonstrate all four classification values so the user can see the full range:
+
+   > Here are my suggested classifications for the {N} unclassified items. Reply with the item ids you want to change (e.g. "A3 → Not a bug — expected behavior, A5 → Feature Request") or say "looks good" to accept all.
+   >
+   > | Item | What | Status | Suggested | Rationale |
+   > |------|------|--------|-----------|-----------|
+   > | A3   | …    | …      | Bug             | Status shows it was coded as a fix, implying prior broken behavior |
+   > | A4   | …    | …      | Feature Request | "should surface" language — this capability did not previously exist |
+   > | A5   | …    | …      | Not a bug       | Expected behavior per design — banner logic is intentionally scoped |
+   > | A6   | …    | …      | Unknown         | Insufficient context to distinguish regression from new ask |
+
+   **Accept free-text corrections flexibly** — `→`, `:`, `=`, or newline-separated formats are all valid (e.g. "A3: Bug" or "A3 → Feature Request" are both fine). Parse each override. For each "Not a bug" override, check whether the user included a reason inline (e.g. "A3 → Not a bug — expected behavior"). If no reason is present, ask "Reason for A{n}?" before proceeding — do this **serially, one item at a time** when multiple "Not a bug" overrides each lack a reason, so each gets an explicit reason before moving on. **When the AI itself suggested "Not a bug", use the AI's Rationale as the default reason if the user accepts without providing one** — no follow-up prompt needed in that case. Preserve the AI suggestion for any item the user does not override. **"Looks good" accepts all AI suggestions as final, including Unknown items** — proceed to write-back immediately without any further per-item confirmation.
+
+   The final cell value for "Not a bug" is `Not a bug — {reason}`; for Unknown it is `Unknown`.
+
+   **Write back.** After all unclassified rows are resolved, patch the Classification cells into the description using **column-position–based replacement row by row** — do not use a global string search, so that pipe characters inside other cells (e.g. a What cell containing `iOS | Android`) do not corrupt the table structure. Then update the project description via:
+   ```
+   save_project(id = <linear_project_id>, description = <updated description with classifications>)
+   ```
+   Preserve all other description content exactly — only the Classification cells change. Apply the read-back rule (Step 3). **If `save_project` returns an error**, surface it ("Classification write failed — run /linear-project again to retry") and stop; do not re-prompt the user. The next run will re-detect the still-unclassified rows and re-offer the same suggestions.
+
+   **Skip conditions:** `--status` (read-only), `--dry-run` (print `would: classify {N} item(s)` instead), `--repush` (re-snapshot only, never re-classifies), no matching table in description, or all items already classified. Note: `--push-brainstorm` and `--push-plan` **do** fire this step — they are full artifact pushes and classification should stay current after each one.
+
+   **On bare run (no push this turn):** the classification prompt fires as a standalone action when the Reconcile read finds unclassified rows — the project does not need a new artifact to push. This lets the user run `/linear-project` mid-sprint purely to catch up classifications without triggering a re-push.
+
 **State inspection** (drives `--status` and the smart default):
 
 - The **config-stored per-stage `id` (full Document) is the authoritative "is this pushed?" key.** `summary_id` tracks the summary Document alongside it.
@@ -431,6 +469,7 @@ Linear project — {YYYY-MM-DD HH:MM}
     AI Review     {Claude: captured/pending · Codex: captured/pending} · trackers {n/2}
     Human Review  {UAT signoff: yes/pending} · tracker {state}
     CE            {ongoing — {n} entries} · (no tracker)
+  Classifications: {N}/{total} items classified  ← N = rows with a non-empty Classification cell in the in-memory table after this run; total = all data rows in the table; omit this line entirely if no matching table in description
 
 Config: .linear-project.yaml ({created | updated})
 ```
