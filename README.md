@@ -47,6 +47,8 @@ What Claude does vs. what you do:
 | **Restart #1** — quit & reopen Claude Code (loads `ce-*`) | **You** | Claude can't restart its own host process; skills only load on a fresh start |
 | `git clone … ~/.claude/skills/linear-project` | **Claude** (shell) | Ordinary shell command |
 | **Restart #2** — quit & reopen Claude Code (loads `/linear-project`) | **You** | Same as above |
+| `uvx runlayer skills add … homebase-vibe-coding-purple-standard …` | **Claude** (shell) | Installs the Purple Standard skill globally |
+| `/homebase-vibe-coding-purple-standard` — writes Purple Standard into your CLAUDE.md | **You** | Slash command typed into the Claude Code prompt; writes standards permanently into your local config |
 | First `/linear-project` run — create + push your first project | **You** | The skill only exists after the clone + restart #2 |
 
 > **Chicken-and-egg:** `/linear-project` itself doesn't exist in the session until **after** the clone + restart, so the skill can't install itself — the *first* session just runs the shell steps and guides you; a *later* session has the skill loaded.
@@ -84,7 +86,30 @@ git clone https://github.com/rdanghb/linear-project.git ~/.claude/skills/linear-
 
 **Restart #2 — fully quit and reopen Claude Code** so it picks up the new skill (and the MCP loads at startup). After this restart, type `/` and confirm `/linear-project` appears in the list before moving on. If it doesn't, you didn't fully quit — close the app completely and reopen (reboot the machine only as a last resort).
 
-### 4. Create your first project (don't stop at install)
+### 4. Install the Homebase Purple Standard
+
+All Homebase builds follow the **Purple Standard** — spec-driven development, security hygiene, and deployment rules that apply automatically every session. Install it once and it writes itself into your `CLAUDE.md` (and `AGENTS.md` if present) so you never have to think about it again.
+
+```bash
+uvx runlayer skills add pioneerworks/homebase-vibe-coding-purple-standard --client claude_code --global --skill homebase-vibe-coding-purple-standard
+```
+
+Then, from any Claude Code session, run:
+
+```
+/homebase-vibe-coding-purple-standard
+```
+
+This writes a `## Purple Standard` section into your local `CLAUDE.md` covering:
+
+- **Spec-Driven Development** — Plan mode required before any code; EARS-format requirements (`WHEN [condition] THE SYSTEM SHALL [behavior]`); tests written alongside implementation.
+- **Security** — no hardcoded secrets, parameterized queries only, no PII in logs or external API prompts, input validation at all system boundaries.
+- **Deployment** — anything accessing Homebase data deploys to Databricks Apps; pure prototypes with no data access may use external platforms.
+- **Vendor API Hygiene** — look up rate limits before writing request code; exponential back-off with jitter on 429/5xx; cap retries at 3, total wait 30s; no unbounded pagination loops.
+
+Once it runs, these rules are in your `CLAUDE.md` permanently — Claude enforces them automatically on every future build without you needing to invoke the skill again.
+
+### 5. Create your first project (don't stop at install)
 
 **Installing the skill is not the finish line.** You're only set up once you've pushed a real, live project into Linear. Do this now, while you're here — it proves the whole loop works end-to-end, and it's the same flow you'll use every time after. Pick whichever of the two streams matches what you're actually working on:
 
